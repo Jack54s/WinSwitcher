@@ -3,9 +3,16 @@ using WinSwitcher.Native;
 namespace WinSwitcher.Services;
 
 /// <summary>
-/// 把目标窗口置前。Phase 0 实测证明单一方法不可靠，
-/// 必须采用"依次尝试 + 逐步校验"的组合拳（4/4 全部成功）。
-/// 注意：全程不调用 SetWindowPos，不移动窗口位置。
+/// 把目标窗口置前。
+///
+/// 关键原则（Phase 1 实测迭代定稿）：
+/// 1. 绝不模拟 ALT 按键（keybd_event VK_MENU）——Excel 等程序会把它当成用户真的按了 Alt，
+///    触发功能区快捷键提示等副作用；也会污染 Alt+Tab 状态。
+    /// 2. 主方法用 SwitchToThisWindow(hwnd, fAltTab=TRUE)：文档明确 TRUE 表示"用 Alt+Tab
+    ///    序列切换"，会让系统把该窗口登记为 Alt+Tab 当前窗口并更新 MRU 顺序——这正是
+    ///    高亮正确的关键。（之前误用 FALSE，导致窗口不进入 Alt+Tab 正确位置。）
+    /// 3. 这个方法本身不产生任何假按键，不会像 keybd_event(VK_MENU) 那样干扰 Excel。
+    /// 4. 全程不调用 SetWindowPos 改位置——满足"只在原显示器激活、不移动窗口"的要求。
 /// </summary>
 public static class WindowActivator
 {
@@ -20,29 +27,46 @@ public static class WindowActivator
         else
             NativeMethods.ShowWindow(hwnd, NativeMethods.SW_SHOW);
 
-        // 方法 1：以 Alt+Tab 方式切换，最接近 Win+数字 的原生效果
+        uint targetThread = NativeMethods.GetWindowThreadProcessId(hwnd, out _);
+        uint curThread = NativeMethods.GetCurrentThreadId();
+
+        // 方法 1（主）：以 Alt+Tab 序列方式切换。fAltTab=TRUE 让系统更新 Alt+Tab 的 MRU，
+        // 使该窗口成为 Alt+Tab 面板中的当前窗口；且不产生任何假按键。
         NativeMethods.SwitchToThisWindow(hwnd, true);
         if (NativeMethods.GetForegroundWindow() == hwnd)
-            return (true, "SwitchToThisWindow");
+            return (true, "SwitchToThisWindow(fAltTab=true)");
 
-        // 方法 2：模拟一次 ALT 骗过前台锁，再置前
-        NativeMethods.keybd_event(NativeMethods.VK_MENU, 0, 0, UIntPtr.Zero);
-        NativeMethods.keybd_event(NativeMethods.VK_MENU, 0, NativeMethods.KEYEVENTF_KEYUP, UIntPtr.Zero);
-        NativeMethods.SetForegroundWindow(hwnd);
-        if (NativeMethods.GetForegroundWindow() == hwnd)
-            return (true, "ALT+SetForegroundWindow");
+        // 方法 2：附加到目标窗口线程后置前（含 SetFocus），无假按键。
+        bool attached = targetThread != 0 && targetThread != curThread
+                        && NativeMethods.AttachThreadInput(curThread, targetThread, true);
+        try
+        {
+            NativeMethods.BringWindowToTop(hwnd);
+            NativeMethods.SetForegroundWindow(hwnd);
+            NativeMethods.SetFocus(hwnd);
+            if (NativeMethods.GetForegroundWindow() == hwnd)
+                return (true, "AttachThreadInput(target)+SetForegroundWindow");
+        }
+        finally
+        {
+            if (attached) NativeMethods.AttachThreadInput(curThread, targetThread, false);
+        }
 
-        // 方法 3：挂到前台线程输入队列后置前
+        // 方法 3：附加到前台窗口线程（经典前台锁绕过），再置前。
         uint fgThread = NativeMethods.GetWindowThreadProcessId(NativeMethods.GetForegroundWindow(), out _);
-        uint curThread = NativeMethods.GetCurrentThreadId();
-        bool attached = fgThread != 0 && fgThread != curThread
-                        && NativeMethods.AttachThreadInput(curThread, fgThread, true);
-        NativeMethods.SetForegroundWindow(hwnd);
-        NativeMethods.BringWindowToTop(hwnd);
-        if (attached)
-            NativeMethods.AttachThreadInput(curThread, fgThread, false);
-        if (NativeMethods.GetForegroundWindow() == hwnd)
-            return (true, "AttachThreadInput+SetForegroundWindow");
+        bool attachedFg = fgThread != 0 && fgThread != curThread
+                          && NativeMethods.AttachThreadInput(curThread, fgThread, true);
+        try
+        {
+            NativeMethods.SetForegroundWindow(hwnd);
+            NativeMethods.BringWindowToTop(hwnd);
+            if (NativeMethods.GetForegroundWindow() == hwnd)
+                return (true, "AttachThreadInput(foreground)+SetForegroundWindow");
+        }
+        finally
+        {
+            if (attachedFg) NativeMethods.AttachThreadInput(curThread, fgThread, false);
+        }
 
         return (false, "三种方法均失败");
     }

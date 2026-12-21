@@ -2,8 +2,14 @@ using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
+using Brush = System.Windows.Media.Brush;
+using Color = System.Windows.Media.Color;
+using Binding = WinSwitcher.Models.Binding;
 using WinSwitcher.Models;
+using WinSwitcher.Native;
 using WinSwitcher.Services;
 
 namespace WinSwitcher.Views;
@@ -19,36 +25,169 @@ public sealed class CandidateItem
 
 /// <summary>
 /// 预创建常驻的悬浮输入框。按呼出键只做 Show + 定位 + 清空，保证毫秒级出现。
+/// 首字符决定输入模式：无前缀=Switch，&amp;=SetAlias，*=BindHotkey。
 /// </summary>
 public partial class LauncherWindow : Window
 {
     private const int PageSize = 10;
+
+    private static readonly Brush GrayBrush = new SolidColorBrush(Color.FromRgb(0x88, 0x88, 0x88));
+    private static readonly Brush CyanBrush = new SolidColorBrush(Color.FromRgb(0x4F, 0xC3, 0xF7));
+    private static readonly Brush OrangeBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0xB7, 0x4F));
+    private static readonly Brush RedBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B));
+    private static readonly Brush GreenBrush = new SolidColorBrush(Color.FromRgb(0x81, 0xC7, 0x84));
+
+    private enum InputMode
+    {
+        Switch,          // 无前缀：搜索并切换窗口
+        SetAlias,        // &别名：数字选窗 → 回车绑定
+        BindHotkeySlot,  // *N：等待输入槽位数字
+        BindHotkeyPick,  // *N + 空格：选窗口 → 回车绑定槽位
+    }
+
+    private readonly AliasStore _aliases;
+    private readonly SlotStore _slots;
+
     private List<WindowInfo> _all = new();
     private List<WindowInfo> _filtered = new();
     private int _page;
+    private InputMode _mode = InputMode.Switch;
 
-    public LauncherWindow()
+    // 绑定模式的临时状态
+    private string _pendingAlias = "";
+    private int _pendingSlot = -1;
+
+    public LauncherWindow(AliasStore aliases, SlotStore slots)
     {
+        _aliases = aliases;
+        _slots = slots;
         InitializeComponent();
         Deactivated += (_, _) => Hide(); // 失焦自动隐藏
+
+        // 关键：无边框 + 透明的窗口，ShowInTaskbar=false 不一定能把它排除出 Alt+Tab
+        // 切换序列。窗口一旦成为 foreground 就会污染 Alt+Tab 的"上一个窗口"计算，
+        // 导致高亮错位。显式设置 WS_EX_TOOLWINDOW 并清除 WS_EX_APPWINDOW（PowerToys 做法）。
+        SourceInitialized += (_, _) =>
+        {
+            nint hwnd = new WindowInteropHelper(this).Handle;
+            int ex = NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE);
+            ex |= NativeMethods.WS_EX_TOOLWINDOW;   // 不进任务栏 / Alt+Tab
+            ex &= ~NativeMethods.WS_EX_APPWINDOW;   // 不被当作独立应用窗口
+            NativeMethods.SetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE, ex);
+        };
     }
 
-    /// <summary>呼出：定位到鼠标所在显示器中心，清空输入，刷新候选，聚焦输入框。</summary>
+    /// <summary>呼出：定位到鼠标所在显示器中心，重置模式与输入，刷新候选，聚焦输入框。</summary>
     public void Popup()
     {
         var center = DisplayService.GetActiveMonitorCenterInDip();
         Left = center.X - Width / 2;
         Top = center.Y - Height / 2;
 
+        ResetMode();
         InputBox.Clear();
+        _aliases.Prune();
         RefreshWindows();
+
         Show();
         Activate();
         Keyboard.Focus(InputBox);
         InputBox.Focus();
     }
 
-    /// <summary>枚举窗口并重建候选列表。</summary>
+    // ---------- 模式状态机 ----------
+
+    private void ResetMode()
+    {
+        _mode = InputMode.Switch;
+        _pendingAlias = "";
+        _pendingSlot = -1;
+        UpdateModeTag();
+    }
+
+    private void SetMode(InputMode mode)
+    {
+        if (_mode == mode) return;
+        _mode = mode;
+        UpdateModeTag();
+    }
+
+    private void UpdateModeTag()
+    {
+        (string text, Brush brush) = _mode switch
+        {
+            InputMode.SetAlias => ("设置别名", CyanBrush),
+            InputMode.BindHotkeySlot or InputMode.BindHotkeyPick => ("绑定 Win+数字", OrangeBrush),
+            _ => ("搜索窗口", GrayBrush)
+        };
+        ModeTag.Text = text;
+        ModeTag.Foreground = brush;
+    }
+
+    private void ShowHint(string text, Brush brush)
+    {
+        HintText.Text = text;
+        HintText.Foreground = brush;
+    }
+
+    /// <summary>根据首字符/槽位格式更新当前模式。</summary>
+    private void UpdateModeFromText()
+    {
+        string text = InputBox.Text;
+
+        if (text.Length == 0)
+        {
+            SetMode(InputMode.Switch);
+            ShowHint("输入别名或标题过滤 · 数字键选中并激活 · -/= 翻页", GrayBrush);
+            return;
+        }
+
+        char first = text[0];
+        if (first == '&')
+        {
+            SetMode(InputMode.SetAlias);
+            _pendingAlias = text.Substring(1);
+            UpdateAliasHint();
+            return;
+        }
+
+        if (first == '*')
+        {
+            if (text.Length >= 3 && char.IsAsciiDigit(text[1]) && text[2] == ' ')
+            {
+                _pendingSlot = text[1] - '0';
+                SetMode(InputMode.BindHotkeyPick);
+                ShowHint("按数字键选择窗口，回车确认绑定 Win+" + _pendingSlot, OrangeBrush);
+            }
+            else
+            {
+                SetMode(InputMode.BindHotkeySlot);
+                ShowHint("输入槽位数字 0-9，再按空格选窗口。例如 *1␣", OrangeBrush);
+            }
+            return;
+        }
+
+        SetMode(InputMode.Switch);
+        ShowHint("输入别名或标题过滤 · 数字键选中并激活 · -/= 翻页", GrayBrush);
+    }
+
+    private void UpdateAliasHint()
+    {
+        if (string.IsNullOrEmpty(_pendingAlias))
+        {
+            ShowHint("&后输入别名，数字键选窗口，回车确认", CyanBrush);
+            return;
+        }
+        if (!AliasStore.IsValidAlias(_pendingAlias))
+        {
+            ShowHint("别名含非法字符（@ & * 空格 - = 数字），请修改", RedBrush);
+            return;
+        }
+        ShowHint($"别名「{_pendingAlias}」· 数字键选窗口，回车确认", CyanBrush);
+    }
+
+    // ---------- 候选列表刷新 ----------
+
     private void RefreshWindows()
     {
         _all = WindowEnumerator.Enumerate(Process.GetCurrentProcess().Id);
@@ -57,7 +196,11 @@ public partial class LauncherWindow : Window
 
     private void ApplyFilter()
     {
-        _filtered = SearchEngine.Filter(_all, InputBox.Text);
+        _filtered = _mode switch
+        {
+            InputMode.Switch => SearchEngine.Filter(_all, InputBox.Text, _aliases),
+            _ => _all.OrderBy(w => w.Title, StringComparer.OrdinalIgnoreCase).ToList()
+        };
         _page = 0;
         RenderPage();
     }
@@ -85,7 +228,13 @@ public partial class LauncherWindow : Window
         CandidateList.SelectedIndex = items.Count > 0 ? 0 : -1;
     }
 
-    private void InputBox_TextChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
+    // ---------- 键盘事件 ----------
+
+    private void InputBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        UpdateModeFromText();
+        ApplyFilter();
+    }
 
     private void InputBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
@@ -95,32 +244,29 @@ public partial class LauncherWindow : Window
                 Hide();
                 e.Handled = true;
                 break;
-
             case Key.Enter:
-                ActivateSelected();
+                HandleEnter();
                 e.Handled = true;
                 break;
-
+            case Key.Space:
+                HandleSpace(e);
+                break;
             case Key.OemMinus: // -
                 PreviousPage();
                 e.Handled = true;
                 break;
-
             case Key.OemPlus:  // =
                 NextPage();
                 e.Handled = true;
                 break;
-
             case Key.Up:
                 MoveSelection(-1);
                 e.Handled = true;
                 break;
-
             case Key.Down:
                 MoveSelection(1);
                 e.Handled = true;
                 break;
-
             default:
                 if (TryDigitSelection(e.Key))
                     e.Handled = true;
@@ -128,28 +274,136 @@ public partial class LauncherWindow : Window
         }
     }
 
-    /// <summary>数字键 1-9 选第 1-9 条，0 选第 10 条，并立即激活。</summary>
+    private void HandleSpace(KeyEventArgs e)
+    {
+        if (_mode == InputMode.BindHotkeySlot)
+        {
+            string text = InputBox.Text;
+            if (text.Length < 2 || !char.IsAsciiDigit(text[1]))
+            {
+                ShowHint("请先输入槽位数字 0-9，例如 *1␣", RedBrush);
+                e.Handled = true; // 阻止空格把 "*" 变成 "* "，避免脏输入
+            }
+            // 否则放行，让空格进入文本框，TextChanged 会切到 BindHotkeyPick
+        }
+        // Switch 模式空格放行（用于标题过滤）；SetAlias 模式空格进入文本框后会被别名校验判非法
+    }
+
+    private void HandleEnter()
+    {
+        switch (_mode)
+        {
+            case InputMode.Switch:
+                ActivateSelected();
+                break;
+            case InputMode.SetAlias:
+                CommitAlias();
+                break;
+            case InputMode.BindHotkeySlot:
+                ShowHint("请先输入槽位数字并按空格选择窗口，例如 *1␣", RedBrush);
+                break;
+            case InputMode.BindHotkeyPick:
+                CommitSlot();
+                break;
+        }
+    }
+
+    /// <summary>
+    /// 数字键处理，返回是否已消费。带修饰键时（如 Shift+7 输入 &amp;）不当作选中，放行进入文本框。
+    /// </summary>
     private bool TryDigitSelection(Key key)
     {
-        int? position = null;
-        if (key >= Key.D1 && key <= Key.D9)
-            position = key - Key.D1 + 1;
-        else if (key >= Key.NumPad1 && key <= Key.NumPad9)
-            position = key - Key.NumPad1 + 1;
-        else if (key == Key.D0 || key == Key.NumPad0)
-            position = 10;
+        if ((Keyboard.Modifiers & (ModifierKeys.Shift | ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Windows))
+            != ModifierKeys.None)
+            return false;
 
+        int? position = ParseDigit(key);
         if (position is null)
             return false;
 
-        int index = position.Value - 1;
-        if (index < CandidateList.Items.Count)
+        switch (_mode)
+        {
+            case InputMode.Switch:
+                SelectAt(position.Value - 1);
+                ActivateSelected();   // Switch 模式：选中并立即激活
+                return true;
+
+            case InputMode.SetAlias:
+            case InputMode.BindHotkeyPick:
+                SelectAt(position.Value - 1); // 绑定模式：只选中，等回车确认
+                return true;
+
+            case InputMode.BindHotkeySlot:
+                // 数字键是槽位号：已有槽位数字则拦截多余输入，否则放行进入文本框
+                return InputBox.Text.Length >= 2;
+
+            default:
+                return false;
+        }
+    }
+
+    private static int? ParseDigit(Key key)
+    {
+        if (key >= Key.D1 && key <= Key.D9) return key - Key.D1 + 1;
+        if (key >= Key.NumPad1 && key <= Key.NumPad9) return key - Key.NumPad1 + 1;
+        if (key == Key.D0 || key == Key.NumPad0) return 10;
+        return null;
+    }
+
+    private void SelectAt(int index)
+    {
+        if (index >= 0 && index < CandidateList.Items.Count)
         {
             CandidateList.SelectedIndex = index;
-            ActivateSelected();
+            CandidateList.ScrollIntoView(CandidateList.SelectedItem);
         }
-        return true;
     }
+
+    // ---------- 绑定确认 ----------
+
+    private void CommitAlias()
+    {
+        if (!AliasStore.IsValidAlias(_pendingAlias))
+        {
+            ShowHint("别名无效：不能为空或含 @ & * 空格 - = 数字", RedBrush);
+            return;
+        }
+        if (CandidateList.SelectedItem is not CandidateItem { Window: not null } item)
+        {
+            ShowHint("请先用数字键选择要绑定的窗口", RedBrush);
+            return;
+        }
+
+        var w = item.Window!;
+        _aliases.Set(_pendingAlias, new Binding(w.Handle, w.Pid, w.Title));
+        ShowHint($"已绑定别名「{_pendingAlias}」→ {w.Title}", GreenBrush);
+        InputBox.Clear();
+        ResetMode();
+        ApplyFilter();
+    }
+
+    private void CommitSlot()
+    {
+        if (_pendingSlot < 0 || _pendingSlot > 9)
+        {
+            ShowHint("槽位号无效（仅 0-9）", RedBrush);
+            return;
+        }
+        if (CandidateList.SelectedItem is not CandidateItem { Window: not null } item)
+        {
+            ShowHint("请先用数字键选择要绑定的窗口", RedBrush);
+            return;
+        }
+
+        var w = item.Window!;
+        _slots.Set(_pendingSlot, new Binding(w.Handle, w.Pid, w.Title));
+        ShowHint($"已绑定 Win+{_pendingSlot} → {w.Title}", GreenBrush);
+        InputBox.Clear();
+        ResetMode();
+        ApplyFilter();
+    }
+
+    // ---------- 翻页 / 激活 ----------
 
     private void MoveSelection(int delta)
     {
@@ -181,8 +435,15 @@ public partial class LauncherWindow : Window
         if (CandidateList.SelectedItem is not CandidateItem item || item.Window is null)
             return;
 
-        // 先隐藏自己，避免激活目标时的失焦事件与自身可见性互相干扰
+        nint handle = item.Window.Handle;
+
+        // 关键：必须先让输入框（ShowInTaskbar=false 的工具窗）退出前台，再激活目标。
+        // 若在输入框仍处前台时调用 SwitchToThisWindow(fAltTab=true)，系统会把这个
+        // 工具窗当作 Alt+Tab 起点写进 MRU，导致高亮错乱（Navicat 等多窗口程序更易暴露）。
+        // *N 槽位路径没有此问题，正因为触发时输入框本就隐藏。
+        //
+        // 用 BeginInvoke 延迟到下一帧，给 Hide + 焦点转移留出时间，避免竞态。
         Hide();
-        WindowActivator.Activate(item.Window.Handle);
+        Dispatcher.BeginInvoke(new Action(() => WindowActivator.Activate(handle)));
     }
 }

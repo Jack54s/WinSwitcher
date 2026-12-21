@@ -14,6 +14,7 @@ public sealed class HotkeyService : IDisposable
     private readonly Window _messageWindow;
     private HwndSource? _source;
     private IntPtr _hwnd;
+    private bool _registered;
 
     public event Action? HotkeyPressed;
     public event Action<string>? RegistrationFailed;
@@ -24,14 +25,36 @@ public sealed class HotkeyService : IDisposable
     }
 
     /// <summary>在窗口句柄就绪后调用。设置 (修饰键, 虚拟键码)。</summary>
-    public void Register(uint modifiers, uint virtualKey)
-    {
-        _hwnd = new WindowInteropHelper(_messageWindow).EnsureHandle();
-        _source = HwndSource.FromHwnd(_hwnd);
-        _source?.AddHook(WndProc);
+    public void Register(uint modifiers, uint virtualKey) => RegisterCore(modifiers, virtualKey);
 
-        if (!NativeMethods.RegisterHotKey(_hwnd, HotkeyId, modifiers | NativeMethods.MOD_NOREPEAT, virtualKey))
-            RegistrationFailed?.Invoke("呼出键注册失败，可能被其他软件占用。请到设置里换一个组合键。");
+    /// <summary>改键：先注销旧键再注册新键。返回是否成功。</summary>
+    public bool ReRegister(uint modifiers, uint virtualKey) => RegisterCore(modifiers, virtualKey);
+
+    private bool RegisterCore(uint modifiers, uint virtualKey)
+    {
+        if (_hwnd == IntPtr.Zero)
+        {
+            _hwnd = new WindowInteropHelper(_messageWindow).EnsureHandle();
+            _source = HwndSource.FromHwnd(_hwnd);
+            _source?.AddHook(WndProc);
+        }
+
+        if (_registered)
+        {
+            NativeMethods.UnregisterHotKey(_hwnd, HotkeyId);
+            _registered = false;
+        }
+
+        bool ok = NativeMethods.RegisterHotKey(_hwnd, HotkeyId, modifiers | NativeMethods.MOD_NOREPEAT, virtualKey);
+        if (ok)
+        {
+            _registered = true;
+        }
+        else
+        {
+            RegistrationFailed?.Invoke("呼出键注册失败，可能被其他软件占用。请换一个组合键。");
+        }
+        return ok;
     }
 
     private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
@@ -46,8 +69,9 @@ public sealed class HotkeyService : IDisposable
 
     public void Dispose()
     {
-        if (_hwnd != IntPtr.Zero)
+        if (_registered && _hwnd != IntPtr.Zero)
             NativeMethods.UnregisterHotKey(_hwnd, HotkeyId);
+        _registered = false;
         _source?.RemoveHook(WndProc);
     }
 }

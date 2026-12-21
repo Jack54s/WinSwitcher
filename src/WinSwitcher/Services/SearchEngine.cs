@@ -3,13 +3,13 @@ using WinSwitcher.Models;
 namespace WinSwitcher.Services;
 
 /// <summary>
-/// 候选过滤与排序。第一批：标题/进程模糊匹配。
-/// 别名精确优先将在 AliasStore 接入后补齐（架构约束：精确命中必须排第一）。
+/// 候选过滤与排序。别名精确命中权重最高（架构硬约束：必须排第一），
+/// 其次是标题/进程名模糊匹配。
 /// </summary>
 public static class SearchEngine
 {
-    /// <summary>按查询串过滤窗口。返回按相关度排序的结果。</summary>
-    public static List<WindowInfo> Filter(IEnumerable<WindowInfo> source, string query)
+    /// <summary>按查询串过滤并排序窗口。aliasStore 可为空（第一批尚未接入时）。</summary>
+    public static List<WindowInfo> Filter(IEnumerable<WindowInfo> source, string query, AliasStore? aliasStore = null)
     {
         if (string.IsNullOrWhiteSpace(query))
             return source.ToList();
@@ -19,7 +19,7 @@ public static class SearchEngine
 
         foreach (var w in source)
         {
-            int score = Score(w, q);
+            int score = Score(w, q, aliasStore);
             if (score > 0)
                 scored.Add((w, score));
         }
@@ -31,9 +31,12 @@ public static class SearchEngine
             .ToList();
     }
 
-    private static int Score(WindowInfo w, string q)
+    private static int Score(WindowInfo w, string q, AliasStore? aliasStore)
     {
-        // TODO(alias): 别名精确命中权重最高，接入 AliasStore 后在此处理。
+        // 别名精确命中：最高权重，强制排第一
+        if (aliasStore is not null && aliasStore.IsExactHit(q, w.Handle))
+            return 1000;
+
         string title = w.Title;
         string proc = w.ProcessName;
 

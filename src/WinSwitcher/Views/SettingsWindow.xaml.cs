@@ -1,0 +1,154 @@
+using System.Windows;
+using System.Windows.Input;
+using WinSwitcher.Native;
+using WinSwitcher.Services;
+using KeyEventArgs = System.Windows.Input.KeyEventArgs;
+
+namespace WinSwitcher.Views;
+
+/// <summary>
+/// 呼出键设置窗口。录制组合键 → 点保存时尝试注册 → 成功才持久化并回调 App。
+/// </summary>
+public partial class SettingsWindow : Window
+{
+    private readonly Func<uint, uint, bool> _tryRegister; // 尝试注册新键（App 处理，失败会恢复旧键）
+    private readonly Action<uint, uint> _onSaved;         // 注册成功后保存配置
+
+    private uint _currentMods;
+    private uint _currentVk;
+    private uint _newMods;
+    private uint _newVk;
+    private bool _recording;
+
+    public SettingsWindow(uint currentMods, uint currentVk,
+                          Func<uint, uint, bool> tryRegister, Action<uint, uint> onSaved)
+    {
+        _currentMods = _newMods = currentMods;
+        _currentVk = _newVk = currentVk;
+        _tryRegister = tryRegister;
+        _onSaved = onSaved;
+
+        InitializeComponent();
+        RefreshKeyText();
+        PreviewKeyDown += SettingsWindow_PreviewKeyDown;
+    }
+
+    private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ButtonState == MouseButtonState.Pressed) DragMove();
+    }
+
+    private void CloseButton_Click(object sender, RoutedEventArgs e)
+    {
+        DialogResult = false;
+        Close();
+    }
+
+    private void RefreshKeyText()
+    {
+        CurrentKeyText.Text = HotkeyParser.ToDisplay(_newMods, _newVk);
+    }
+
+    private void RecordButton_Click(object sender, RoutedEventArgs e)
+    {
+        _recording = true;
+        RecordButton.Content = "请按下组合键…";
+        StatusText.Text = "按下修饰键 + 主键（如 Ctrl+Shift+I）。单独按 Esc 取消录制。";
+        StatusText.Foreground = System.Windows.Media.Brushes.Gray;
+    }
+
+    private void SettingsWindow_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        // 关键：Alt + 字母在 WPF 里 e.Key 是 Key.System，真正的键在 e.SystemKey。
+        // 之前拿 e.Key 去转虚拟键码得到 0，误判成"没按修饰键"而报错；
+        // 且 Key.System 没被消费时 Alt 会弹出窗口系统菜单（表现为窗口"变形"）。
+        Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+
+        // 即使不在录制，也吞掉 Alt 相关按键，阻止系统菜单弹出导致窗口形态变化
+        if (!_recording)
+        {
+            if (key is Key.LeftAlt or Key.RightAlt) e.Handled = true;
+            return;
+        }
+
+        if (key == Key.Escape || e.Key == Key.Escape)
+        {
+            StopRecording();
+            e.Handled = true;
+            return;
+        }
+
+        // 修饰键本身按下：只给中性提示并消费，不报错
+        if (IsModifier(key))
+        {
+            StatusText.Text = "继续按住修饰键，再按一个主键（如 K）完成录制。";
+            StatusText.Foreground = System.Windows.Media.Brushes.Gray;
+            e.Handled = true;
+            return;
+        }
+
+        // 用 Win32 GetKeyState 读修饰键（Phase 0 验证可靠）
+        uint mods = NativeMethods.GetCurrentModifiers();
+        if (mods == 0)
+        {
+            StatusText.Text = "请按住 Ctrl / Alt / Shift / Win 之一，再按一个主键。";
+            StatusText.Foreground = System.Windows.Media.Brushes.Orange;
+            e.Handled = true;
+            return;
+        }
+
+        uint vk = (uint)KeyInterop.VirtualKeyFromKey(key);
+        if (vk == 0)
+        {
+            e.Handled = true;
+            return;
+        }
+
+        _newMods = mods;
+        _newVk = vk;
+        StopRecording();
+        RefreshKeyText();
+        StatusText.Text = "已录制。点「保存」生效；若该组合被占用会提示换键。";
+        StatusText.Foreground = System.Windows.Media.Brushes.Green;
+        e.Handled = true;
+    }
+
+    private void StopRecording()
+    {
+        _recording = false;
+        RecordButton.Content = "录制新组合键";
+    }
+
+    private static bool IsModifier(Key key) =>
+        key is Key.LeftAlt or Key.RightAlt or Key.LeftCtrl or Key.RightCtrl
+            or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin
+            or Key.CapsLock or Key.NumLock;
+
+    private void SaveButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_newMods == _currentMods && _newVk == _currentVk)
+        {
+            DialogResult = false;
+            Close();
+            return;
+        }
+
+        // 尝试注册；失败时 App 内部恢复旧键，这里提示用户
+        if (!_tryRegister(_newMods, _newVk))
+        {
+            StatusText.Text = "该组合键注册失败（可能被占用），请换一个。";
+            StatusText.Foreground = System.Windows.Media.Brushes.Red;
+            return;
+        }
+
+        _onSaved(_newMods, _newVk);
+        DialogResult = true;
+        Close();
+    }
+
+    private void CancelButton_Click(object sender, RoutedEventArgs e)
+    {
+        DialogResult = false;
+        Close();
+    }
+}

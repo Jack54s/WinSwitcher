@@ -96,6 +96,18 @@ internal static class NativeMethods
     [DllImport("user32.dll")]
     public static extern bool BringWindowToTop(IntPtr hWnd);
 
+    [DllImport("user32.dll")]
+    public static extern IntPtr SetActiveWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr SetFocus(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
     [DllImport("user32.dll", SetLastError = true)]
     public static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab);
 
@@ -158,18 +170,42 @@ internal static class NativeMethods
     public const int VK_LWIN = 0x5B;
     public const int VK_RWIN = 0x5C;
     public const int VK_MENU = 0x12;
+    public const int VK_CONTROL = 0x11;
+    public const int VK_SHIFT = 0x10;
     public const uint KEYEVENTF_KEYUP = 0x0002;
 
     public const int SW_RESTORE = 9;
     public const int SW_SHOW = 5;
 
+    public const int GWL_STYLE = -16;
+    public const int GWL_EXSTYLE = -20;
+    public const int WS_SYSMENU = 0x00080000;
+
+    // 让窗口退出任务栏 / Alt+Tab 切换序列（PowerToys/ShareX 采用的可靠做法）
+    public const int WS_EX_TOOLWINDOW = 0x00000080;
+    public const int WS_EX_APPWINDOW = 0x00040000;
+
     public const uint GW_OWNER = 4;
     public const int DWMWA_CLOAKED = 14;
     public const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
 
+    /// <summary>键当前是否按下（高位为 1）。</summary>
+    public static bool IsKeyDown(int vk) => (GetKeyState(vk) & 0x8000) != 0;
+
     /// <summary>Win 键当前是否按下。</summary>
     public static bool IsWinPressed()
     {
-        return (GetKeyState(VK_LWIN) & 0x8000) != 0 || (GetKeyState(VK_RWIN) & 0x8000) != 0;
+        return IsKeyDown(VK_LWIN) || IsKeyDown(VK_RWIN);
+    }
+
+    /// <summary>读取当前所有修饰键，返回 RegisterHotKey 所需的 mods 位掩码（Alt/Ctrl/Shift/Win）。</summary>
+    public static uint GetCurrentModifiers()
+    {
+        uint mods = 0;
+        if (IsKeyDown(VK_MENU)) mods |= MOD_ALT;
+        if (IsKeyDown(VK_CONTROL)) mods |= MOD_CONTROL;
+        if (IsKeyDown(VK_SHIFT)) mods |= MOD_SHIFT;
+        if (IsWinPressed()) mods |= MOD_WIN;
+        return mods;
     }
 }

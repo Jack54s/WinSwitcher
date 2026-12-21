@@ -10,12 +10,14 @@ public sealed class TrayService : IDisposable
     private readonly ContextMenuStrip _menu;
 
     public event Action? ShowRequested;
+    public event Action? SettingsRequested;
     public event Action? ExitRequested;
 
     public TrayService()
     {
         _menu = new ContextMenuStrip();
         _menu.Items.Add("显示", null, (_, _) => ShowRequested?.Invoke());
+        _menu.Items.Add("设置…", null, (_, _) => SettingsRequested?.Invoke());
         _menu.Items.Add("退出", null, (_, _) => ExitRequested?.Invoke());
 
         _icon = new NotifyIcon
