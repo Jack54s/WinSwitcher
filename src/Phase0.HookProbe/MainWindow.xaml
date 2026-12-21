@@ -1,0 +1,82 @@
+﻿<Window x:Class="Phase0.HookProbe.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="WinSwitcher · Phase 0 低级键盘钩子探测" Height="600" Width="860"
+        WindowStartupLocation="CenterScreen">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- 顶部状态与控制 -->
+        <Border Grid.Row="0" Padding="12" BorderBrush="#CCC" BorderThickness="1" CornerRadius="4">
+            <StackPanel>
+                <DockPanel>
+                    <TextBlock Text="钩子状态：" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="StatusText" Text="未安装" Foreground="#C00" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button x:Name="InstallButton" Content="安装钩子" Width="100" Margin="0,0,8,0" Click="InstallButton_Click"/>
+                        <Button x:Name="UninstallButton" Content="卸载钩子" Width="100" IsEnabled="False" Click="UninstallButton_Click"/>
+                    </StackPanel>
+                </DockPanel>
+                <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" Foreground="#555"
+                           Text="说明：安装后按住 Win + 数字键（0-9）测试。钩子会显示它看到了什么、以及是吞掉还是放行。吞掉 = 目标窗口激活 + 系统默认不触发；放行 = 交给 Windows 执行任务栏切换。"/>
+            </StackPanel>
+        </Border>
+
+        <!-- 槽位绑定模拟 -->
+        <Border Grid.Row="1" Padding="12" Margin="0,10,0,0" BorderBrush="#CCC" BorderThickness="1" CornerRadius="4">
+            <StackPanel>
+                <TextBlock Text="槽位绑定模拟（勾选 = 该 Win+数字 已绑定，钩子将吞掉并激活目标窗口；未勾选 = 放行给系统默认）"
+                           FontWeight="SemiBold" TextWrapping="Wrap"/>
+                <UniformGrid Rows="2" Columns="5" Margin="0,10,0,0">
+                    <CheckBox x:Name="Slot0" Content="Win+0 已绑定" Margin="4"/>
+                    <CheckBox x:Name="Slot1" Content="Win+1 已绑定" Margin="4"/>
+                    <CheckBox x:Name="Slot2" Content="Win+2 已绑定" Margin="4"/>
+                    <CheckBox x:Name="Slot3" Content="Win+3 已绑定" Margin="4"/>
+                    <CheckBox x:Name="Slot4" Content="Win+4 已绑定" Margin="4"/>
+                    <CheckBox x:Name="Slot5" Content="Win+5 已绑定" Margin="4"/>
+                    <CheckBox x:Name="Slot6" Content="Win+6 已绑定" Margin="4"/>
+                    <CheckBox x:Name="Slot7" Content="Win+7 已绑定" Margin="4"/>
+                    <CheckBox x:Name="Slot8" Content="Win+8 已绑定" Margin="4"/>
+                    <CheckBox x:Name="Slot9" Content="Win+9 已绑定" Margin="4"/>
+                </UniformGrid>
+            </StackPanel>
+        </Border>
+
+        <!-- 目标窗口 -->
+        <Border Grid.Row="2" Padding="12" Margin="0,10,0,0" BorderBrush="#CCC" BorderThickness="1" CornerRadius="4">
+            <DockPanel>
+                <TextBlock Text="目标窗口：" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <TextBlock x:Name="TargetInfo" Text="未设置" Foreground="#555" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="PickTargetButton" Content="选取当前窗口" Width="110" Margin="0,0,8,0" Click="PickTargetButton_Click"/>
+                    <Button x:Name="TestActivateButton" Content="测试激活" Width="90" IsEnabled="False" Click="TestActivateButton_Click"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- 事件日志 -->
+        <Border Grid.Row="3" Padding="12" Margin="0,10,0,0" BorderBrush="#CCC" BorderThickness="1" CornerRadius="4">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <DockPanel Grid.Row="0" Margin="0,0,0,6">
+                    <TextBlock Text="事件日志" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    <Button x:Name="ClearButton" Content="清空" Width="60" HorizontalAlignment="Right" Click="ClearButton_Click"/>
+                </DockPanel>
+                <ListBox x:Name="LogList" Grid.Row="1" FontFamily="Consolas" FontSize="12"/>
+            </Grid>
+        </Border>
+
+        <!-- 底部提示 -->
+        <TextBlock Grid.Row="4" Margin="0,10,0,0" TextWrapping="Wrap" Foreground="#555"
+                   Text="验证步骤见 README.md。要点：① 取消所有勾选，按 Win+数字看系统任务栏切换是否照常；② 勾选某槽位，按对应 Win+数字，看日志是否显示拦截、目标是否被激活、任务栏是否被阻止；③ 换不同数字重复；④ 长时间运行观察是否有延迟/卡顿。"/>
+    </Grid>
+</Window>
