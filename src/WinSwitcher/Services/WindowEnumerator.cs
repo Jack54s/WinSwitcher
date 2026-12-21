@@ -65,19 +65,20 @@ public static class WindowEnumerator
             if (NativeMethods.GetWindow(hWnd, NativeMethods.GW_OWNER) != IntPtr.Zero)
                 return true;
 
+            // 过滤 WS_EX_TOOLWINDOW 工具窗/悬浮面板，但保留同时带 WS_EX_APPWINDOW 的
+            // （这类通常是用户想切换的主窗口，审查 #10）
+            int exStyle = NativeMethods.GetWindowLong(hWnd, NativeMethods.GWL_EXSTYLE);
+            bool isToolWindow = (exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0;
+            bool isAppWindow = (exStyle & NativeMethods.WS_EX_APPWINDOW) != 0;
+            if (isToolWindow && !isAppWindow)
+                return true;
+
             NativeMethods.GetWindowThreadProcessId(hWnd, out uint pid);
             if (pid == excludePid || pid == 0)
                 return true;
 
-            string processName;
-            try
-            {
-                processName = Process.GetProcessById((int)pid).ProcessName;
-            }
-            catch
-            {
-                processName = string.Empty;
-            }
+            // 进程名与图标一次性从缓存取（未命中才查进程），避免每个窗口都 GetProcessById（审查 #13）
+            var (processName, icon) = IconCache.Get((int)pid);
 
             // 用窗口矩形中心判断所属显示器
             var r = new NativeMethods.RECT();
@@ -85,7 +86,7 @@ public static class WindowEnumerator
             var center = new NativeMethods.POINT { X = (r.Left + r.Right) / 2, Y = (r.Top + r.Bottom) / 2 };
             nint monitor = NativeMethods.MonitorFromPoint(center, NativeMethods.MONITOR_DEFAULTTONEAREST);
 
-            result.Add(new WindowInfo(hWnd, (int)pid, title, processName, monitor));
+            result.Add(new WindowInfo(hWnd, (int)pid, title, processName, monitor, icon));
             return true;
         }, IntPtr.Zero);
 

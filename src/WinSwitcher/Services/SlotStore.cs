@@ -6,7 +6,8 @@ namespace WinSwitcher.Services;
 
 /// <summary>
 /// 内存槽位表：slot(0-9) → Binding，对应 Win+0…Win+9。不持久化，重启清空。
-/// 钩子回调在后台线程读取，故用 Volatile 维护标志，保证跨线程可见性且读取极快。
+/// WH_KEYBOARD_LL 回调运行在安装钩子的 UI 线程上，与主线程激活同线程；
+/// 仍用 Volatile 维护标志作为轻量内存屏障，保证读取极快且语义清晰。
 /// </summary>
 public sealed class SlotStore
 {

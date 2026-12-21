@@ -5,7 +5,8 @@ namespace WinSwitcher.Services;
 
 /// <summary>
 /// 内存别名表：alias → Binding。不持久化，重启清空。
-/// 别名冲突直接覆盖；窗口失效（HWND 复用/PID 变/标题变）的项在查询与清理时剔除。
+/// 别名冲突直接覆盖；窗口失效（HWND 复用/PID 变/进程重启）的项在查询与清理时剔除。
+/// 标题变化不视为失效（浏览器切标签、资源管理器进子目录等都会改标题）。
 /// </summary>
 public sealed class AliasStore
 {

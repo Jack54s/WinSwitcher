@@ -111,6 +111,12 @@ internal static class NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     public static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    [DllImport("user32.dll")]
+    public static extern bool DestroyIcon(IntPtr hIcon);
+
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
 
@@ -145,6 +151,15 @@ internal static class NativeMethods
 
     [DllImport("user32.dll")]
     public static extern short GetKeyState(int nVirtKey);
+
+    [DllImport("user32.dll")]
+    public static extern short GetAsyncKeyState(int vKey);
+
+    // 键盘消息
+    public const int WM_KEYUP = 0x0101;
+    public const int WM_SYSKEYUP = 0x0105;
+    public const int VK_LWIN_UP = 0x5B;
+    public const int VK_RWIN_UP = 0x5C;
 
     // ---------------- 显示器 / 坐标 ----------------
     [DllImport("user32.dll")]
@@ -188,6 +203,11 @@ internal static class NativeMethods
     public const uint GW_OWNER = 4;
     public const int DWMWA_CLOAKED = 14;
     public const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
+
+    // SetWindowPos flags：只改位置，不改尺寸、不改 Z 序、不激活
+    public const uint SWP_NOSIZE = 0x0001;
+    public const uint SWP_NOZORDER = 0x0004;
+    public const uint SWP_NOACTIVATE = 0x0010;
 
     /// <summary>键当前是否按下（高位为 1）。</summary>
     public static bool IsKeyDown(int vk) => (GetKeyState(vk) & 0x8000) != 0;

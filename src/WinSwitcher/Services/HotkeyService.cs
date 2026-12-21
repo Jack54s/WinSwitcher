@@ -30,6 +30,14 @@ public sealed class HotkeyService : IDisposable
     /// <summary>改键：先注销旧键再注册新键。返回是否成功。</summary>
     public bool ReRegister(uint modifiers, uint virtualKey) => RegisterCore(modifiers, virtualKey);
 
+    /// <summary>临时注销热键（设置窗口期间用）。</summary>
+    public void Unregister()
+    {
+        if (_registered && _hwnd != IntPtr.Zero)
+            NativeMethods.UnregisterHotKey(_hwnd, HotkeyId);
+        _registered = false;
+    }
+
     private bool RegisterCore(uint modifiers, uint virtualKey)
     {
         if (_hwnd == IntPtr.Zero)

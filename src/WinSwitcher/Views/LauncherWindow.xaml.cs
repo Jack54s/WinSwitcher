@@ -18,6 +18,7 @@ namespace WinSwitcher.Views;
 public sealed class CandidateItem
 {
     public string Index { get; set; } = "";
+    public System.Windows.Media.ImageSource? Icon { get; set; }
     public string Title { get; set; } = "";
     public string ProcessName { get; set; } = "";
     public WindowInfo? Window { get; set; }
@@ -47,6 +48,7 @@ public partial class LauncherWindow : Window
 
     private readonly AliasStore _aliases;
     private readonly SlotStore _slots;
+    private readonly Action<string>? _notify; // 激活失败等提示（托盘气泡）
 
     private List<WindowInfo> _all = new();
     private List<WindowInfo> _filtered = new();
@@ -57,10 +59,11 @@ public partial class LauncherWindow : Window
     private string _pendingAlias = "";
     private int _pendingSlot = -1;
 
-    public LauncherWindow(AliasStore aliases, SlotStore slots)
+    public LauncherWindow(AliasStore aliases, SlotStore slots, Action<string>? notify = null)
     {
         _aliases = aliases;
         _slots = slots;
+        _notify = notify;
         InitializeComponent();
         Deactivated += (_, _) => Hide(); // 失焦自动隐藏
 
@@ -80,16 +83,14 @@ public partial class LauncherWindow : Window
     /// <summary>呼出：定位到鼠标所在显示器中心，重置模式与输入，刷新候选，聚焦输入框。</summary>
     public void Popup()
     {
-        var center = DisplayService.GetActiveMonitorCenterInDip();
-        Left = center.X - Width / 2;
-        Top = center.Y - Height / 2;
-
         ResetMode();
         InputBox.Clear();
         _aliases.Prune();
         RefreshWindows();
 
         Show();
+        // 句柄就绪后用 SetWindowPos 按物理像素居中，正确处理多显示器不同缩放（审查 #5）
+        DisplayService.CenterWindowOnActiveMonitor(this);
         Activate();
         Keyboard.Focus(InputBox);
         InputBox.Focus();
@@ -142,7 +143,13 @@ public partial class LauncherWindow : Window
             return;
         }
 
-        char first = text[0];
+        // 全角前缀归一化为半角，兼容中文输入法下输入的 ＆ ＊（审查 #8）
+        char first = text[0] switch
+        {
+            '\uFF06' => '&',  // ＆
+            '\uFF0A' => '*',  // ＊
+            _ => text[0]
+        };
         if (first == '&')
         {
             SetMode(InputMode.SetAlias);
@@ -218,6 +225,7 @@ public partial class LauncherWindow : Window
             items.Add(new CandidateItem
             {
                 Index = key,
+                Icon = pageItems[i].Icon,
                 Title = pageItems[i].Title,
                 ProcessName = pageItems[i].ProcessName,
                 Window = pageItems[i]
@@ -236,7 +244,12 @@ public partial class LauncherWindow : Window
         ApplyFilter();
     }
 
-    private void InputBox_PreviewKeyDown(object sender, KeyEventArgs e)
+    /// <summary>
+    /// 键盘处理挂在 Window 级（PreviewKeyDown 隧道事件），这样即使点击列表项后
+    /// 焦点落在 ListBox 上，数字/回车/Esc/翻页等快捷键依然有效（#7）。
+    /// 普通字符不吞，放行让 InputBox 正常输入。
+    /// </summary>
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         switch (e.Key)
         {
@@ -324,8 +337,9 @@ public partial class LauncherWindow : Window
         switch (_mode)
         {
             case InputMode.Switch:
-                SelectAt(position.Value - 1);
-                ActivateSelected();   // Switch 模式：选中并立即激活
+                // 越界数字不可误激活当前选中项（#2）
+                if (SelectAt(position.Value - 1))
+                    ActivateSelected();   // Switch 模式：选中并立即激活
                 return true;
 
             case InputMode.SetAlias:
@@ -350,13 +364,16 @@ public partial class LauncherWindow : Window
         return null;
     }
 
-    private void SelectAt(int index)
+    /// <summary>选中指定下标；越界返回 false（调用方据此决定是否激活/绑定）。</summary>
+    private bool SelectAt(int index)
     {
         if (index >= 0 && index < CandidateList.Items.Count)
         {
             CandidateList.SelectedIndex = index;
             CandidateList.ScrollIntoView(CandidateList.SelectedItem);
+            return true;
         }
+        return false;
     }
 
     // ---------- 绑定确认 ----------
@@ -375,7 +392,7 @@ public partial class LauncherWindow : Window
         }
 
         var w = item.Window!;
-        _aliases.Set(_pendingAlias, new Binding(w.Handle, w.Pid, w.Title));
+        _aliases.Set(_pendingAlias, new Binding(w.Handle, w.Pid, w.Title, ProcessIdentity.GetStartTicks(w.Pid)));
         ShowHint($"已绑定别名「{_pendingAlias}」→ {w.Title}", GreenBrush);
         InputBox.Clear();
         ResetMode();
@@ -396,7 +413,7 @@ public partial class LauncherWindow : Window
         }
 
         var w = item.Window!;
-        _slots.Set(_pendingSlot, new Binding(w.Handle, w.Pid, w.Title));
+        _slots.Set(_pendingSlot, new Binding(w.Handle, w.Pid, w.Title, ProcessIdentity.GetStartTicks(w.Pid)));
         ShowHint($"已绑定 Win+{_pendingSlot} → {w.Title}", GreenBrush);
         InputBox.Clear();
         ResetMode();
@@ -430,6 +447,19 @@ public partial class LauncherWindow : Window
         RenderPage();
     }
 
+    /// <summary>点击列表项后把焦点拉回输入框，保证字符输入与预览键处理都落在输入框。</summary>
+    private void CandidateList_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        InputBox.Focus();
+    }
+
+    /// <summary>双击候选项直接激活（Switch 模式）；绑定模式双击等同于选中。</summary>
+    private void CandidateList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (_mode == InputMode.Switch)
+            ActivateSelected();
+    }
+
     private void ActivateSelected()
     {
         if (CandidateList.SelectedItem is not CandidateItem item || item.Window is null)
@@ -444,6 +474,11 @@ public partial class LauncherWindow : Window
         //
         // 用 BeginInvoke 延迟到下一帧，给 Hide + 焦点转移留出时间，避免竞态。
         Hide();
-        Dispatcher.BeginInvoke(new Action(() => WindowActivator.Activate(handle)));
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            var (ok, detail) = WindowActivator.Activate(handle);
+            if (!ok)
+                _notify?.Invoke($"激活窗口失败（{detail}）。目标可能已关闭或需要管理员权限。");
+        }));
     }
 }

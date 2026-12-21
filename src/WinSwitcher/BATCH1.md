@@ -12,7 +12,7 @@
   - `-` / `=` 上一页 / 下一页（到边界停住）
   - `↑` / `↓` 移动选中
   - `Enter` 激活选中项，`Esc` 隐藏
-- **窗口激活**：复用 Phase 0 验证的组合拳（SwitchToThisWindow → ALT 骗前台锁 → AttachThreadInput），不移动窗口位置。
+- **窗口激活**：组合拳（SwitchToThisWindow(fAltTab=true) → AttachThreadInput 附加目标线程 → AttachThreadInput 附加前台线程），不移动窗口位置。早期用 ALT 骗前台锁的方案已移除（会干扰 Excel 等功能区）。
 
 ## 验证清单
 1. 按 `Alt+I`，输入框应在当前鼠标所在屏幕中央弹出。

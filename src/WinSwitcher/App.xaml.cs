@@ -16,6 +16,7 @@ public partial class App : Application
     private LowLevelKeyboardHook? _slotHook;
     private SettingsStore? _settings;
     private AppSettings? _appSettings;
+    private bool _settingsOpen; // 设置窗口是否已打开（防重入）
 
     // 当前呼出键
     private uint _hotkeyMods = NativeMethods.MOD_ALT;
@@ -36,8 +37,13 @@ public partial class App : Application
         _settings = new SettingsStore(AppContext.BaseDirectory);
         _appSettings = _settings.Load();
 
-        // 解析呼出键配置，失败回退默认 Alt+I
-        var parsed = HotkeyParser.TryParse(_appSettings.Modifiers, _appSettings.Key);
+        // 解析呼出键配置，失败回退默认 Alt+I。
+        // 优先用持久化的 VkCode（数字，无损往返）；旧配置 VkCode=0 时回退解析 Key 字符串。
+        (uint mods, uint vk)? parsed = null;
+        if (_appSettings.VkCode > 0)
+            parsed = HotkeyParser.ParseModifiers(_appSettings.Modifiers, (uint)_appSettings.VkCode);
+        else
+            parsed = HotkeyParser.TryParse(_appSettings.Modifiers, _appSettings.Key);
         if (parsed is not null)
         {
             _hotkeyMods = parsed.Value.mods;
@@ -48,12 +54,13 @@ public partial class App : Application
         var aliases = new AliasStore();
         var slots = new SlotStore();
 
-        _launcher = new LauncherWindow(aliases, slots);
-
         _tray = new TrayService();
         _tray.ShowRequested += ShowLauncher;
         _tray.SettingsRequested += OpenSettings;
         _tray.ExitRequested += () => Shutdown();
+
+        // 激活失败统一用托盘气泡提示（此时输入框通常已隐藏，HintText 不可见）
+        _launcher = new LauncherWindow(aliases, slots, msg => _tray.Notify(msg));
 
         _hotkey = new HotkeyService(_launcher);
         _hotkey.HotkeyPressed += ShowLauncher;
@@ -61,20 +68,48 @@ public partial class App : Application
         _hotkey.Register(_hotkeyMods, _hotkeyVk);
 
         // Win+0..9 槽位拦截：回调投递到主线程后执行激活（组合拳）
-        _slotHook = new LowLevelKeyboardHook(slots, hwnd => WindowActivator.Activate(hwnd));
+        _slotHook = new LowLevelKeyboardHook(slots, hwnd =>
+        {
+            var (ok, detail) = WindowActivator.Activate(hwnd);
+            if (!ok)
+                _tray.Notify($"激活窗口失败（{detail}）。目标可能已关闭或需要管理员权限。");
+        });
         if (!_slotHook.Install())
             _tray.Notify("Win+数字 槽位钩子安装失败，槽位功能不可用。");
     }
 
-    private void ShowLauncher() => _launcher?.Popup();
+    private void ShowLauncher()
+    {
+        // 设置窗口打开期间不呼出输入框（审查 #6）
+        if (_settingsOpen) return;
+        _launcher?.Popup();
+    }
 
     private void OpenSettings()
     {
-        var win = new SettingsWindow(
-            _hotkeyMods, _hotkeyVk,
-            TryChangeHotkey,
-            SaveHotkey);
-        win.ShowDialog();
+        if (_settingsOpen) return; // 防重复打开
+        _settingsOpen = true;
+
+        // 设置期间注销呼出键与槽位钩子：避免录制热键时误触发、Win+数字干扰（审查 #6）
+        _hotkey?.Unregister();
+        _slotHook?.Uninstall();
+
+        try
+        {
+            var win = new SettingsWindow(
+                _hotkeyMods, _hotkeyVk,
+                TryChangeHotkey,
+                SaveHotkey);
+            win.ShowDialog();
+        }
+        finally
+        {
+            // 关闭后恢复：用当前（可能已改动的）键值重新注册
+            _hotkey?.Register(_hotkeyMods, _hotkeyVk);
+            if (_slotHook is not null && !_slotHook.Install())
+                _tray?.Notify("Win+数字 槽位钩子恢复失败，请重启程序。");
+            _settingsOpen = false;
+        }
     }
 
     /// <summary>
@@ -104,7 +139,9 @@ public partial class App : Application
         var (modifierText, keyText) = HotkeyParser.ToConfig(mods, vk);
         _appSettings.Modifiers = modifierText;
         _appSettings.Key = keyText;
-        _settings.Save(_appSettings);
+        _appSettings.VkCode = (int)vk; // 数字无损，重启后优先用此字段
+        if (!_settings.Save(_appSettings))
+            _tray?.Notify("设置保存失败（配置目录不可写？），本次改动仅在重启前有效。");
     }
 
     protected override void OnExit(ExitEventArgs e)

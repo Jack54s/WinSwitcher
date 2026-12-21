@@ -1,42 +1,20 @@
 using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
 using WinSwitcher.Native;
 
 namespace WinSwitcher.Services;
 
-/// <summary>多显示器定位：取鼠标所在显示器的工作区，返回其中心点（物理像素）。</summary>
+/// <summary>多显示器定位：把悬浮窗居中到鼠标所在显示器。</summary>
 public static class DisplayService
 {
-    /// <summary>返回鼠标所在显示器工作区的中心点（物理像素坐标）。</summary>
-    public static (int x, int y) GetActiveMonitorCenter()
-    {
-        NativeMethods.GetCursorPos(out var cursor);
-        IntPtr monitor = NativeMethods.MonitorFromPoint(cursor, NativeMethods.MONITOR_DEFAULTTONEAREST);
-
-        var info = new NativeMethods.MONITORINFO { cbSize = (uint)Marshal.SizeOf<NativeMethods.MONITORINFO>() };
-        NativeMethods.GetMonitorInfo(monitor, ref info);
-
-        int cx = (info.rcWork.Left + info.rcWork.Right) / 2;
-        int cy = (info.rcWork.Top + info.rcWork.Bottom) / 2;
-        return (cx, cy);
-    }
-
-    /// <summary>物理像素 → WPF 设备无关单位（DIP），用于设置 Window.Left/Top。</summary>
-    public static System.Windows.Point PixelToDip(System.Windows.Window window, int px, int py)
-    {
-        var source = System.Windows.PresentationSource.FromVisual(window);
-        if (source?.CompositionTarget is null)
-            return new System.Windows.Point(px, py);
-
-        var transform = source.CompositionTarget.TransformFromDevice;
-        return transform.Transform(new System.Windows.Point(px, py));
-    }
-
     /// <summary>
-    /// 鼠标所在显示器工作区中心点，换算为 WPF DIP。
-    /// 直接从显示器取 DPI，不依赖 PresentationSource——首次 Show 前窗口尚未加载，
-    /// PresentationSource.FromVisual 会是 null，用旧方法会把物理像素误当 DIP，导致窗口偏到右下角。
+    /// 把窗口居中到鼠标所在显示器的工作区（物理像素定位）。
+    /// 用 SetWindowPos 直接给物理像素坐标，绕开 WPF Window.Left/Top 在多显示器不同缩放下
+    /// 的 DIP 换算歧义（审查 #5）：先算工作区中心物理坐标，再按该显示器 DPI 把窗口
+    /// DIP 尺寸换成物理像素，最后 SetWindowPos 定位，不改尺寸/Z序/激活状态。
     /// </summary>
-    public static System.Windows.Point GetActiveMonitorCenterInDip()
+    public static void CenterWindowOnActiveMonitor(Window window)
     {
         NativeMethods.GetCursorPos(out var cursor);
         IntPtr monitor = NativeMethods.MonitorFromPoint(cursor, NativeMethods.MONITOR_DEFAULTTONEAREST);
@@ -54,6 +32,15 @@ public static class DisplayService
             dpiY = dy;
         }
 
-        return new System.Windows.Point(cx * 96.0 / dpiX, cy * 96.0 / dpiY);
+        // 窗口 DIP 尺寸 → 物理像素
+        int physW = (int)Math.Round(window.Width * dpiX / 96.0);
+        int physH = (int)Math.Round(window.Height * dpiY / 96.0);
+
+        nint hwnd = new WindowInteropHelper(window).Handle;
+        NativeMethods.SetWindowPos(
+            hwnd, IntPtr.Zero,
+            cx - physW / 2, cy - physH / 2,
+            0, 0,
+            NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
     }
 }

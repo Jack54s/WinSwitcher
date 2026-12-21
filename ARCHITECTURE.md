@@ -157,18 +157,19 @@ record WindowInfo(
     int    Pid,
     string Title,
     string ProcessName,
-    nint   Icon,          // HICON，用于候选列表显示
-    nint   Monitor        // 所在显示器
+    nint   Monitor,       // 所在显示器
+    ImageSource? Icon     // 进程图标，IconCache 按 PID 缓存，用于候选列表显示
 );
 
 record Binding(
-    nint   Handle,        // 绑定时的 HWND
-    int    Pid,           // 校验用
-    string TitleSnapshot  // 校验用，防 HWND 复用误激活
+    nint   Handle,            // 绑定时的 HWND
+    int    Pid,               // 校验用
+    string TitleSnapshot,     // 展示用，不参与校验
+    long   ProcessStartTicks  // 校验用：进程启动时间，防 HWND/PID 复用误激活
 );
 ```
 
-**失效判定**：激活前用 `IsWindow(handle)` + 当前 `GetWindowThreadProcessId` 的 PID + 实时标题与快照比对，任一不符即视为失效。
+**失效判定**：激活前用 `IsWindow(handle)` + 当前 `GetWindowThreadProcessId` 的 PID + 进程启动时间比对，任一不符即视为失效。**不比较标题**——标题会随标签页/目录/编辑状态频繁变化，比较会导致绑定误失效（浏览器切标签、资源管理器进子目录都会触发）。进程启动时间防止 HWND/PID 被系统复用：两者都可能被回收重用，但同一 (HWND, PID) 的启动时间若变化即为另一个进程。
 
 ---
 
@@ -182,9 +183,11 @@ record Binding(
 - `WH_KEYBOARD_LL`：`Win+0`…`Win+9` 槽位。因为需要"条件拦截 + 放行回退到系统默认"，`RegisterHotKey` 做不到（要么独占要么失败），只能用低级钩子。
 
 **钩子回调纪律**（必须遵守，否则会拖慢全局输入）：
-1. 回调内只做：识别 `Win+0`…`Win+9`、查 `SlotStore`、判 `IsWindow`、决定吞掉或放行。
+1. 回调内只做：识别纯 `Win+0`…`Win+9`（排除带 Ctrl/Shift/Alt 的组合）、查 `SlotStore`、判窗口有效性、决定吞掉或放行。
 2. **不在回调内做窗口激活**；判定为"已绑定"时投递消息给主线程，由主线程执行 `WindowActivator`。
-3. 回调执行时间控制在微秒级，不做文件 IO、不做枚举。
+3. 回调执行时间控制在微秒级，不做文件 IO、不做枚举。用 `GetAsyncKeyState` 读修饰键状态。
+4. **吞键完整性**：吞掉数字 keydown 后，同时吞掉配套的数字 keyup 与随后那一次 Win keyup，避免系统因看不到完整组合而在松开 Win 时弹出开始菜单。
+5. 无边框工具窗（输入框）必须显式设 `WS_EX_TOOLWINDOW` 并清 `WS_EX_APPWINDOW`，否则会混入 Alt+Tab 切换序列、污染高亮（`ShowInTaskbar=False` 不足以可靠排除）。
 
 ### 6.2 窗口激活与前台锁（Phase 0 实测定稿）
 
@@ -193,12 +196,13 @@ Windows 前台锁会阻止后台进程随意 `SetForegroundWindow`，尤其在�
 `WindowActivator.Activate(hwnd)` 的实现（按顺序，每步用 `GetForegroundWindow()==hwnd` 校验，成功即返回）：
 
 1. 目标最小化 → `ShowWindow(hwnd, SW_RESTORE)`；否则 `SW_SHOW`。
-2. **方法 1**：`SwitchToThisWindow(hwnd, true)` —— 以 Alt+Tab 方式切换，最接近 `Win+数字` 的原生效果，约半数场景一次命中。
-3. **方法 2**：`keybd_event` 模拟一次 ALT 按下/松开骗过前台锁，再 `SetForegroundWindow(hwnd)`。
-4. **方法 3**：`AttachThreadInput` 挂到前台线程输入队列 → `SetForegroundWindow` + `BringWindowToTop` → `DetachThreadInput` 复原。
-5. 三种都失败 → 视为激活失败，给轻提示（可带实际前台 HWND 便于诊断）。
-6. **全程不调用 `SetWindowPos` 改位置**——满足"只在原显示器激活、不移动窗口"的要求。
-7. 目标为管理员权限窗口而本体非管理员时可能无法激活：尽力而为，失败给轻提示。
+2. **方法 1（主）**：`SwitchToThisWindow(hwnd, true)` —— 以 Alt+Tab 序列切换，让系统更新 Alt+Tab MRU、把目标登记为当前窗口（Alt+Tab 高亮正确的关键），且不产生任何假按键。
+3. **方法 2**：`AttachThreadInput` 附加到**目标窗口线程** → `BringWindowToTop` + `SetForegroundWindow` + `SetFocus` → 复原。
+4. **方法 3**：`AttachThreadInput` 附加到前台窗口线程 → `SetForegroundWindow` + `BringWindowToTop` → 复原。
+5. 三种都失败 → 视为激活失败，给轻提示（托盘气泡，可带实际前台 HWND 便于诊断）。
+6. **绝不模拟 ALT 按键**（早期版本用 `keybd_event(VK_MENU)` 骗前台锁，Excel 等会当成真按 Alt 触发功能区提示，且污染 Alt+Tab 状态，已彻底移除）。
+7. **全程不调用 `SetWindowPos` 改目标窗口位置**——满足"只在原显示器激活、不移动窗口"的要求。（悬浮输入框自身的定位另用 `SetWindowPos`，不在此列。）
+8. 目标为管理员权限窗口而本体非管理员时可能无法激活：尽力而为，失败给轻提示。
 
 > 激活逻辑放到 UI/主线程执行，绝不在钩子回调里做。此结论已在 `src/Phase0.HookProbe` 验证（见 Phase 0 实测记录）。
 

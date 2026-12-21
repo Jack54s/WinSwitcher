@@ -31,6 +31,8 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         RefreshKeyText();
         PreviewKeyDown += SettingsWindow_PreviewKeyDown;
+        // 录制热键时禁用输入法，避免中文输入法把按键变成 ImeProcessed / 全角字符（审查 #8）
+        InputMethod.SetIsInputMethodEnabled(this, false);
     }
 
     private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -62,7 +64,10 @@ public partial class SettingsWindow : Window
         // 关键：Alt + 字母在 WPF 里 e.Key 是 Key.System，真正的键在 e.SystemKey。
         // 之前拿 e.Key 去转虚拟键码得到 0，误判成"没按修饰键"而报错；
         // 且 Key.System 没被消费时 Alt 会弹出窗口系统菜单（表现为窗口"变形"）。
-        Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+        // Alt+字母用 SystemKey；输入法处理中的键用 ImeProcessedKey（已禁用输入法，通常不会走到）
+        Key key = e.Key == Key.System ? e.SystemKey
+                : e.Key == Key.ImeProcessed ? e.ImeProcessedKey
+                : e.Key;
 
         // 即使不在录制，也吞掉 Alt 相关按键，阻止系统菜单弹出导致窗口形态变化
         if (!_recording)

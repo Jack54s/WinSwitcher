@@ -71,7 +71,12 @@ public static class WindowActivator
         return (false, "三种方法均失败");
     }
 
-    /// <summary>校验绑定是否仍然指向有效窗口（HWND + PID + 标题）。</summary>
+    /// <summary>
+    /// 校验绑定是否仍指向有效窗口（HWND + PID + 进程启动时间）。
+    /// 不比较标题——标题会随标签页/目录/编辑状态频繁变化，比较它会导致绑定误失效。
+    /// 进程启动时间防止 HWND/PID 被系统复用后误激活：HWND 和 PID 都可能被回收重用，
+    /// 但同一 (HWND, PID) 的启动时间若变化，说明已是另一个进程。
+    /// </summary>
     public static bool IsBindingValid(Models.Binding binding)
     {
         if (!NativeMethods.IsWindow(binding.Handle))
@@ -81,8 +86,12 @@ public static class WindowActivator
         if (pid != binding.Pid)
             return false;
 
-        var sb = new System.Text.StringBuilder(512);
-        NativeMethods.GetWindowText(binding.Handle, sb, sb.Capacity);
-        return sb.ToString() == binding.TitleSnapshot;
+        // 绑定时若拿不到启动时间（0），退化为仅 HWND+PID 校验，避免误伤
+        if (binding.ProcessStartTicks == 0)
+            return true;
+
+        long current = ProcessIdentity.GetStartTicks((int)pid);
+        // 进程刚结束/短暂查询失败返回 0 时，不据此判失效（窗口已关会先被 IsWindow 挡掉）
+        return current == 0 || current == binding.ProcessStartTicks;
     }
 }

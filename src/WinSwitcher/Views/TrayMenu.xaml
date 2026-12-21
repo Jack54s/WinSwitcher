@@ -1,0 +1,57 @@
+<ContextMenu x:Class="WinSwitcher.Views.TrayMenu"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="Transparent" BorderThickness="0"
+             OverridesDefaultStyle="True"
+             Foreground="#1A1A1A" FontSize="13" MinWidth="96"
+             HorizontalOffset="-10" VerticalOffset="10">
+    <!--
+      完全自定义模板：
+      - 圆角白底，圆角之外透明 —— 不会有方角灰块
+      - 阴影用 DropShadowEffect：ShadowDepth=0 让阴影四周均匀扩散（柔和光晕），
+        加在有白色背景的 Border 上；外层留 10px 透明 Margin 给阴影渲染空间，
+        否则阴影会被 Popup 边界裁掉而看不到
+      - 不加边框，靠阴影勾勒轮廓（贴近截图风格）
+    -->
+    <ContextMenu.Template>
+        <ControlTemplate TargetType="ContextMenu">
+            <Border Margin="10" Background="Transparent">
+                <Border Background="#FFFFFF" CornerRadius="12" Padding="2,6">
+                    <Border.Effect>
+                        <DropShadowEffect Color="#000000" Opacity="0.16" BlurRadius="14" ShadowDepth="0" Direction="0"/>
+                    </Border.Effect>
+                    <ItemsPresenter/>
+                </Border>
+            </Border>
+        </ControlTemplate>
+    </ContextMenu.Template>
+    <ContextMenu.Resources>
+        <Style TargetType="MenuItem">
+            <Setter Property="OverridesDefaultStyle" Value="True"/>
+            <Setter Property="Foreground" Value="#1A1A1A"/>
+            <Setter Property="Padding" Value="16,8,16,8"/>
+            <Setter Property="Margin" Value="0,1"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="MenuItem">
+                        <Border x:Name="Bd" Background="Transparent" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              ContentSource="Header" RecognizesAccessKey="True"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#F0F0F0"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#E4E4E4"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </ContextMenu.Resources>
+    <MenuItem Header="显示" Click="ShowItem_Click"/>
+    <MenuItem Header="设置" Click="SettingsItem_Click"/>
+    <MenuItem Header="退出" Click="ExitItem_Click"/>
+</ContextMenu>
