@@ -77,8 +77,9 @@ public static class WindowEnumerator
             if (pid == excludePid || pid == 0)
                 return true;
 
-            // 进程名与图标一次性从缓存取（未命中才查进程），避免每个窗口都 GetProcessById（审查 #13）
-            var (processName, icon) = IconCache.Get((int)pid);
+            // 进程名与图标一次性从缓存取（未命中才查进程），避免每个窗口都 GetProcessById（审查 #13）；
+            // 传入 hWnd 供提权进程（如任务管理器）读不到路径时从窗口取图标兜底
+            var (processName, icon) = IconCache.Get((int)pid, hWnd);
 
             // 用窗口矩形中心判断所属显示器
             var r = new NativeMethods.RECT();

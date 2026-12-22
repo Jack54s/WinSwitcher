@@ -49,6 +49,18 @@ internal static class NativeMethods
         public uint dwFlags;
     }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct SHFILEINFO
+    {
+        public IntPtr hIcon;
+        public int iIcon;
+        public uint dwAttributes;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szDisplayName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)]
+        public string szTypeName;
+    }
+
     // ---------------- 显示器 DPI ----------------
     public const int MDT_EFFECTIVE_DPI = 0;
 
@@ -228,4 +240,47 @@ internal static class NativeMethods
         if (IsWinPressed()) mods |= MOD_WIN;
         return mods;
     }
+
+    // ---------------- 图标提取 ----------------
+    // 任务管理器等提权进程用 Process.MainModule.FileName 会抛「拒绝访问」；
+    // QueryFullProcessImageName 只需 PROCESS_QUERY_LIMITED_INFORMATION，普通权限即可拿到完整路径。
+    public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool CloseHandle(IntPtr hObject);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool QueryFullProcessImageName(IntPtr hProcess, uint dwFlags, StringBuilder lpExeName, ref uint lpdwSize);
+
+    // Shell 图标：SHGetFileInfo 取标准文件夹图标 / 文件关联图标
+    public const uint SHGFI_ICON = 0x00000100;
+    public const uint SHGFI_SMALLICON = 0x00000001;
+    public const uint SHGFI_USEFILEATTRIBUTES = 0x00000010;
+    public const uint FILE_ATTRIBUTE_DIRECTORY = 0x00000010;
+    public const uint FILE_ATTRIBUTE_NORMAL = 0x00000080;
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SHGetFileInfo(string pszPath, uint dwFileAttributes,
+        out SHFILEINFO psfi, uint cbFileInfo, uint uFlags);
+
+    // 查询系统默认浏览器：AssocQueryString(ASSOCSTR_EXECUTABLE, ".html")
+    public const uint ASSOCF_NONE = 0;
+    public const uint ASSOCSTR_EXECUTABLE = 2;
+
+    [DllImport("shlwapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern int AssocQueryString(uint flags, uint str, string pszAssoc,
+        string? pszExtra, StringBuilder? pszOut, ref uint pcchOut);
+
+    // 从窗口句柄直接取图标（提权进程读不到 exe 路径时的兜底）
+    public const uint WM_GETICON = 0x007F;
+    public const int ICON_BIG = 1;
+    public const int ICON_SMALL = 0;
+    public const uint SMTO_ABORTIFHUNG = 0x0002;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam,
+        uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
 }

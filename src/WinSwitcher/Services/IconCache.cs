@@ -2,10 +2,13 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using WinSwitcher.Native;
 
 namespace WinSwitcher.Services;
 
@@ -23,8 +26,9 @@ public static class IconCache
     private static readonly ConcurrentDictionary<string, ImageSource?> FileCache = new(StringComparer.OrdinalIgnoreCase);
     private const long TtlTicks = TimeSpan.TicksPerMinute; // 缓存 1 分钟
 
-    /// <summary>一次取进程名与图标；拿不到时进程名为空、图标为 null。</summary>
-    public static (string name, ImageSource? icon) Get(int pid)
+    /// <summary>一次取进程名与图标；拿不到时进程名为空、图标为 null。
+    /// 传入 hWnd 可在读不到 exe 路径（提权进程）时从窗口直接取图标兜底。</summary>
+    public static (string name, ImageSource? icon) Get(int pid, nint hWnd = 0)
     {
         long now = DateTime.UtcNow.Ticks;
         if (Cache.TryGetValue(pid, out var cached) && now - cached.CachedAt < TtlTicks)
@@ -38,7 +42,9 @@ public static class IconCache
         {
             using var proc = Process.GetProcessById(pid);
             name = proc.ProcessName;
-            path = proc.MainModule?.FileName;
+            // 优先 QueryFullProcessImageName：任务管理器等提权进程 MainModule 会「拒绝访问」，
+            // 而前者只需 PROCESS_QUERY_LIMITED_INFORMATION，普通权限即可拿到完整 exe 路径。
+            path = GetProcessImagePath(pid) ?? SafeMainModulePath(proc);
         }
         catch
         {
@@ -48,9 +54,60 @@ public static class IconCache
         if (!string.IsNullOrEmpty(path))
             icon = Extract(path);
 
+        // 提权进程连路径都拿不到时，从窗口 WM_GETICON 直接要图标（不需要进程权限）
+        if (icon is null && hWnd != 0)
+            icon = GetWindowIcon(hWnd);
+
         var entry = new Entry(name, icon, now);
         Cache[pid] = entry;
         return (entry.Name, entry.Icon);
+    }
+
+    /// <summary>通过 WM_GETICON 取窗口图标；返回窗口自有的 HICON，调用方不要 DestroyIcon。</summary>
+    private static ImageSource? GetWindowIcon(nint hWnd)
+    {
+        foreach (int which in new[] { NativeMethods.ICON_BIG, NativeMethods.ICON_SMALL })
+        {
+            IntPtr res = NativeMethods.SendMessageTimeout(
+                hWnd, NativeMethods.WM_GETICON,
+                new IntPtr(which), IntPtr.Zero,
+                NativeMethods.SMTO_ABORTIFHUNG, 200, out IntPtr hIcon);
+            if (res != IntPtr.Zero && hIcon != IntPtr.Zero)
+            {
+                try
+                {
+                    using var icon = Icon.FromHandle(hIcon);
+                    return ToFrozen(icon);
+                }
+                catch { return null; }
+            }
+        }
+        return null;
+    }
+
+    /// <summary>用低权限要求的方式取进程完整 exe 路径；失败返回 null。</summary>
+    private static string? GetProcessImagePath(int pid)
+    {
+        IntPtr hProc = NativeMethods.OpenProcess(NativeMethods.PROCESS_QUERY_LIMITED_INFORMATION, false, (uint)pid);
+        if (hProc == IntPtr.Zero) return null;
+        try
+        {
+            var sb = new StringBuilder(1024);
+            uint size = (uint)sb.Capacity;
+            return NativeMethods.QueryFullProcessImageName(hProc, 0, sb, ref size)
+                ? sb.ToString()
+                : null;
+        }
+        finally
+        {
+            NativeMethods.CloseHandle(hProc);
+        }
+    }
+
+    private static string? SafeMainModulePath(Process proc)
+    {
+        try { return proc.MainModule?.FileName; }
+        catch { return null; }
     }
 
     /// <summary>仅取图标（保留旧调用兼容）。</summary>
@@ -65,18 +122,8 @@ public static class IconCache
         {
             try
             {
-                // 文件夹用 Shell 的 folder 图标；文件用关联程序图标
                 if (Directory.Exists(p))
-                {
-                    var folderIcon = Icon.ExtractAssociatedIcon(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
-                    if (folderIcon is not null)
-                    {
-                        var bmp = Imaging.CreateBitmapSourceFromHIcon(
-                            folderIcon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-                        bmp.Freeze();
-                        return (ImageSource?)bmp;
-                    }
-                }
+                    return GetFolderIcon();
                 return Extract(p);
             }
             catch
@@ -96,41 +143,90 @@ public static class IconCache
             LaunchTargetType.Url => "__browser__",
             _ => "file:" + entry.Target
         };
-        return FileCache.GetOrAdd(key, k =>
+        return FileCache.GetOrAdd(key, _ =>
         {
             try
             {
-                if (k == "__folder__")
+                return key switch
                 {
-                    // Windows 目录图标即文件夹图标
-                    var folderIcon = Icon.ExtractAssociatedIcon(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
-                    return folderIcon is null ? null : ToFrozen(folderIcon);
-                }
-                if (k == "__browser__")
-                {
-                    // 常见浏览器路径，取第一个存在的图标
-                    string[] candidates =
-                    {
-                        @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-                        @"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-                        @"C:\Program Files\Google\Chrome\Application\chrome.exe",
-                        @"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"
-                    };
-                    foreach (var exe in candidates)
-                    {
-                        if (!File.Exists(exe)) continue;
-                        var browserIcon = Icon.ExtractAssociatedIcon(exe);
-                        if (browserIcon is not null) return ToFrozen(browserIcon);
-                    }
-                    return null;
-                }
-                return Extract(entry.Target);
+                    "__folder__" => GetFolderIcon(),
+                    "__browser__" => GetDefaultBrowserIcon(),
+                    _ => Extract(entry.Target)
+                };
             }
             catch
             {
                 return null;
             }
         });
+    }
+
+    /// <summary>用 Shell 取标准文件夹图标（SHGetFileInfo + FILE_ATTRIBUTE_DIRECTORY）。</summary>
+    private static ImageSource? GetFolderIcon()
+    {
+        var shfi = new NativeMethods.SHFILEINFO();
+        IntPtr res = NativeMethods.SHGetFileInfo(
+            "Folder",
+            NativeMethods.FILE_ATTRIBUTE_DIRECTORY,
+            out shfi,
+            (uint)Marshal.SizeOf<NativeMethods.SHFILEINFO>(),
+            NativeMethods.SHGFI_ICON | NativeMethods.SHGFI_SMALLICON | NativeMethods.SHGFI_USEFILEATTRIBUTES);
+        if (res == IntPtr.Zero || shfi.hIcon == IntPtr.Zero)
+            return null;
+        try
+        {
+            using var icon = Icon.FromHandle(shfi.hIcon);
+            return ToFrozen(icon);
+        }
+        finally
+        {
+            NativeMethods.DestroyIcon(shfi.hIcon);
+        }
+    }
+
+    /// <summary>查询系统 .html 关联的默认浏览器并取其图标；失败再回退常见浏览器路径。</summary>
+    private static ImageSource? GetDefaultBrowserIcon()
+    {
+        string? exe = QueryDefaultBrowserExe();
+        if (!string.IsNullOrEmpty(exe))
+        {
+            var icon = Extract(exe);
+            if (icon is not null) return icon;
+        }
+
+        // 回退：按常见安装路径找第一个存在且有图标的浏览器
+        string[] candidates =
+        {
+            @"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            @"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            @"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            @"C:\Program Files\Mozilla Firefox\firefox.exe"
+        };
+        foreach (var path in candidates)
+        {
+            if (!File.Exists(path)) continue;
+            var icon = Extract(path);
+            if (icon is not null) return icon;
+        }
+        return null;
+    }
+
+    /// <summary>AssocQueryString(ASSOCSTR_EXECUTABLE, ".html") 返回默认浏览器 exe 路径。</summary>
+    private static string? QueryDefaultBrowserExe()
+    {
+        uint size = 0;
+        int hr = NativeMethods.AssocQueryString(
+            NativeMethods.ASSOCF_NONE, NativeMethods.ASSOCSTR_EXECUTABLE,
+            ".html", null, null, ref size);
+        if (hr != 0 || size == 0) return null;
+
+        var sb = new StringBuilder((int)size + 1);
+        hr = NativeMethods.AssocQueryString(
+            NativeMethods.ASSOCF_NONE, NativeMethods.ASSOCSTR_EXECUTABLE,
+            ".html", null, sb, ref size);
+        if (hr != 0) return null;
+        return sb.ToString().Trim('"');
     }
 
     private static ImageSource? ToFrozen(Icon icon)
