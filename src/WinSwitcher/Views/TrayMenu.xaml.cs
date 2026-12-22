@@ -8,6 +8,7 @@ public partial class TrayMenu : ContextMenu
 {
     public event RoutedEventHandler? ShowRequested;
     public event RoutedEventHandler? SettingsRequested;
+    public event RoutedEventHandler? FileAliasesRequested;
     public event RoutedEventHandler? ExitRequested;
 
     public TrayMenu()
@@ -17,5 +18,6 @@ public partial class TrayMenu : ContextMenu
 
     private void ShowItem_Click(object sender, RoutedEventArgs e) => ShowRequested?.Invoke(this, e);
     private void SettingsItem_Click(object sender, RoutedEventArgs e) => SettingsRequested?.Invoke(this, e);
+    private void FileAliasesItem_Click(object sender, RoutedEventArgs e) => FileAliasesRequested?.Invoke(this, e);
     private void ExitItem_Click(object sender, RoutedEventArgs e) => ExitRequested?.Invoke(this, e);
 }

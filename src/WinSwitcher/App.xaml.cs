@@ -16,7 +16,10 @@ public partial class App : Application
     private LowLevelKeyboardHook? _slotHook;
     private SettingsStore? _settings;
     private AppSettings? _appSettings;
-    private bool _settingsOpen; // 设置窗口是否已打开（防重入）
+    private FileAliasStore? _fileAliases;
+    private SettingsWindow? _settingsWindow;
+    private FileAliasSettingsWindow? _fileAliasWindow;
+    private bool _inputsPaused; // 是否因录制热键而临时暂停了全局输入
 
     // 当前呼出键
     private uint _hotkeyMods = NativeMethods.MOD_ALT;
@@ -50,17 +53,19 @@ public partial class App : Application
             _hotkeyVk = parsed.Value.vk;
         }
 
-        // 共享的内存存储：别名 / 槽位
+        // 共享的内存存储：别名 / 槽位；文件别名持久化（与 settings.json 同目录）
         var aliases = new AliasStore();
         var slots = new SlotStore();
+        _fileAliases = new FileAliasStore(_settings.ConfigDirectory);
 
         _tray = new TrayService();
         _tray.ShowRequested += ShowLauncher;
         _tray.SettingsRequested += OpenSettings;
+        _tray.FileAliasesRequested += OpenFileAliases;
         _tray.ExitRequested += () => Shutdown();
 
         // 激活失败统一用托盘气泡提示（此时输入框通常已隐藏，HintText 不可见）
-        _launcher = new LauncherWindow(aliases, slots, msg => _tray.Notify(msg));
+        _launcher = new LauncherWindow(aliases, slots, _fileAliases, msg => _tray.Notify(msg));
 
         _hotkey = new HotkeyService(_launcher);
         _hotkey.HotkeyPressed += ShowLauncher;
@@ -80,36 +85,67 @@ public partial class App : Application
 
     private void ShowLauncher()
     {
-        // 设置窗口打开期间不呼出输入框（审查 #6）
-        if (_settingsOpen) return;
+        // 设置/配置窗口打开时仍可呼出输入框（用户要求）；不再阻止
         _launcher?.Popup();
     }
 
+    /// <summary>呼出键设置窗口：非模态，可与其他窗口并存，重复点击只激活已有窗口。</summary>
     private void OpenSettings()
     {
-        if (_settingsOpen) return; // 防重复打开
-        _settingsOpen = true;
+        if (_settingsWindow is not null)
+        {
+            _settingsWindow.Activate();
+            return;
+        }
 
-        // 设置期间注销呼出键与槽位钩子：避免录制热键时误触发、Win+数字干扰（审查 #6）
+        var win = new SettingsWindow(
+            _hotkeyMods, _hotkeyVk,
+            TryChangeHotkey,
+            SaveHotkey,
+            PauseGlobalInputs,
+            ResumeGlobalInputs);
+        _settingsWindow = win;
+        win.Closed += (_, _) =>
+        {
+            _settingsWindow = null;
+            ResumeGlobalInputs(); // 兜底：若录制中直接关窗，确保恢复
+        };
+        win.Show(); // 非模态，不阻塞其他窗口与输入框
+    }
+
+    /// <summary>文件别名配置窗口：同样非模态、可并存。</summary>
+    private void OpenFileAliases()
+    {
+        if (_fileAliasWindow is not null)
+        {
+            _fileAliasWindow.Activate();
+            return;
+        }
+        if (_fileAliases is null) return;
+
+        var win = new FileAliasSettingsWindow(_fileAliases);
+        _fileAliasWindow = win;
+        win.Closed += (_, _) => _fileAliasWindow = null;
+        win.Show();
+    }
+
+    /// <summary>录制热键期间临时注销呼出键与槽位钩子，避免录制组合键时误触发。</summary>
+    private void PauseGlobalInputs()
+    {
+        if (_inputsPaused) return;
+        _inputsPaused = true;
         _hotkey?.Unregister();
         _slotHook?.Uninstall();
+    }
 
-        try
-        {
-            var win = new SettingsWindow(
-                _hotkeyMods, _hotkeyVk,
-                TryChangeHotkey,
-                SaveHotkey);
-            win.ShowDialog();
-        }
-        finally
-        {
-            // 关闭后恢复：用当前（可能已改动的）键值重新注册
-            _hotkey?.Register(_hotkeyMods, _hotkeyVk);
-            if (_slotHook is not null && !_slotHook.Install())
-                _tray?.Notify("Win+数字 槽位钩子恢复失败，请重启程序。");
-            _settingsOpen = false;
-        }
+    /// <summary>录制结束后恢复呼出键与槽位钩子（用当前可能已改动的键值）。</summary>
+    private void ResumeGlobalInputs()
+    {
+        if (!_inputsPaused) return;
+        _hotkey?.Register(_hotkeyMods, _hotkeyVk);
+        if (_slotHook is not null && !_slotHook.Install())
+            _tray?.Notify("Win+数字 槽位钩子恢复失败，请重启程序。");
+        _inputsPaused = false;
     }
 
     /// <summary>

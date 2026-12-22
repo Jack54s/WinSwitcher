@@ -52,6 +52,7 @@
         </Style>
     </ContextMenu.Resources>
     <MenuItem Header="显示" Click="ShowItem_Click"/>
+    <MenuItem Header="配置" Click="FileAliasesItem_Click"/>
     <MenuItem Header="设置" Click="SettingsItem_Click"/>
     <MenuItem Header="退出" Click="ExitItem_Click"/>
 </ContextMenu>

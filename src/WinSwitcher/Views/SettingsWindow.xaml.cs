@@ -13,6 +13,8 @@ public partial class SettingsWindow : Window
 {
     private readonly Func<uint, uint, bool> _tryRegister; // 尝试注册新键（App 处理，失败会恢复旧键）
     private readonly Action<uint, uint> _onSaved;         // 注册成功后保存配置
+    private readonly Action? _pauseInputs;                // 录制开始：临时注销全局热键/钩子
+    private readonly Action? _resumeInputs;               // 录制结束：恢复
 
     private uint _currentMods;
     private uint _currentVk;
@@ -21,12 +23,15 @@ public partial class SettingsWindow : Window
     private bool _recording;
 
     public SettingsWindow(uint currentMods, uint currentVk,
-                          Func<uint, uint, bool> tryRegister, Action<uint, uint> onSaved)
+                          Func<uint, uint, bool> tryRegister, Action<uint, uint> onSaved,
+                          Action? pauseInputs = null, Action? resumeInputs = null)
     {
         _currentMods = _newMods = currentMods;
         _currentVk = _newVk = currentVk;
         _tryRegister = tryRegister;
         _onSaved = onSaved;
+        _pauseInputs = pauseInputs;
+        _resumeInputs = resumeInputs;
 
         InitializeComponent();
         RefreshKeyText();
@@ -42,7 +47,6 @@ public partial class SettingsWindow : Window
 
     private void CloseButton_Click(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
         Close();
     }
 
@@ -54,6 +58,7 @@ public partial class SettingsWindow : Window
     private void RecordButton_Click(object sender, RoutedEventArgs e)
     {
         _recording = true;
+        _pauseInputs?.Invoke(); // 录制期间暂停全局输入，避免按到当前呼出键时误呼出
         RecordButton.Content = "请按下组合键…";
         StatusText.Text = "按下修饰键 + 主键（如 Ctrl+Shift+I）。单独按 Esc 取消录制。";
         StatusText.Foreground = System.Windows.Media.Brushes.Gray;
@@ -121,6 +126,7 @@ public partial class SettingsWindow : Window
     private void StopRecording()
     {
         _recording = false;
+        _resumeInputs?.Invoke();
         RecordButton.Content = "录制新组合键";
     }
 
@@ -133,7 +139,6 @@ public partial class SettingsWindow : Window
     {
         if (_newMods == _currentMods && _newVk == _currentVk)
         {
-            DialogResult = false;
             Close();
             return;
         }
@@ -147,13 +152,11 @@ public partial class SettingsWindow : Window
         }
 
         _onSaved(_newMods, _newVk);
-        DialogResult = true;
         Close();
     }
 
     private void CancelButton_Click(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
         Close();
     }
 }

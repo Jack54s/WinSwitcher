@@ -19,6 +19,7 @@ public sealed class TrayService : IDisposable
 
     public event Action? ShowRequested;
     public event Action? SettingsRequested;
+    public event Action? FileAliasesRequested;
     public event Action? ExitRequested;
 
     public TrayService()
@@ -26,6 +27,7 @@ public sealed class TrayService : IDisposable
         _menu = new TrayMenu();
         _menu.ShowRequested += (_, _) => ShowRequested?.Invoke();
         _menu.SettingsRequested += (_, _) => SettingsRequested?.Invoke();
+        _menu.FileAliasesRequested += (_, _) => FileAliasesRequested?.Invoke();
         _menu.ExitRequested += (_, _) => ExitRequested?.Invoke();
 
         // 托盘图标是 WinForms 的，右键弹出 WPF ContextMenu 时应用没有焦点上下文，

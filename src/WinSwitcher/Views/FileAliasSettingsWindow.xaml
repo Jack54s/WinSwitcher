@@ -1,0 +1,275 @@
+<Window x:Class="WinSwitcher.Views.FileAliasSettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="配置" Width="560" SizeToContent="Height"
+        WindowStartupLocation="CenterScreen" ResizeMode="NoResize"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent">
+    <Window.Resources>
+        <!-- 深色细滚动条，替代默认浅色滚动条 -->
+        <Style TargetType="ScrollBar">
+            <Setter Property="Background" Value="#1E1E1E"/>
+            <Setter Property="Width" Value="8"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Grid x:Name="Root">
+                            <Track x:Name="PART_Track" IsDirectionReversed="True">
+                                <Track.Thumb>
+                                    <Thumb>
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Border Background="#555555" CornerRadius="4" Margin="1,0"/>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- 输入框圆角 + placeholder（用 Tag 存提示文字，Text 为空时显示） -->
+        <Style TargetType="TextBox">
+            <Setter Property="OverridesDefaultStyle" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Grid>
+                            <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="6">
+                                <ScrollViewer x:Name="PART_ContentHost"
+                                              Focusable="False"
+                                              HorizontalScrollBarVisibility="Hidden"
+                                              VerticalScrollBarVisibility="Disabled"
+                                              VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                              Margin="{TemplateBinding Padding}"/>
+                            </Border>
+                            <TextBlock x:Name="Placeholder" Text="{TemplateBinding Tag}"
+                                       Foreground="#6A6A6A" FontSize="{TemplateBinding FontSize}"
+                                       VerticalAlignment="Center" Margin="10,0,0,0"
+                                       IsHitTestVisible="False" Visibility="Collapsed"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="Text" Value="">
+                                <Setter TargetName="Placeholder" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsFocused" Value="True">
+                                <Setter TargetName="Placeholder" Property="Visibility" Value="Collapsed"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- 按钮圆角：只做圆角，hover 效果留待用户逐一调整 -->
+        <Style TargetType="Button">
+            <Setter Property="OverridesDefaultStyle" Value="True"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}" CornerRadius="6">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              RecognizesAccessKey="True"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- 类型切换 tab 样式：去掉圆点，做成块；选中态高亮 -->
+        <Style x:Key="TypeTabStyle" TargetType="RadioButton">
+            <Setter Property="OverridesDefaultStyle" Value="True"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Foreground" Value="#CCC"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bd" Background="#333333" CornerRadius="4" Padding="12,6" Margin="0,0,8,0">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#3C4041"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#0E639C"/>
+                                <Setter Property="Foreground" Value="White"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    <Border Margin="8" CornerRadius="8" Background="#2B2B2B" BorderBrush="#3C3C3C" BorderThickness="1">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity="0.5" Color="Black"/>
+        </Border.Effect>
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="40"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <!-- 标题栏带顶部圆角，与外框圆角贴合，四角不再露出尖角 -->
+            <Grid Grid.Row="0" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown" Background="Transparent">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="配置 · @ 快速打开" FontSize="13" Foreground="#CCC"
+                           VerticalAlignment="Center" Margin="14,0,0,0"/>
+                <Button Grid.Column="1" Content="✕" Width="34" Height="30" Margin="0,0,6,0"
+                        Background="Transparent" Foreground="#AAA" BorderThickness="0" FontSize="14"
+                        Cursor="Hand" Click="CloseButton_Click"/>
+            </Grid>
+
+            <Grid Grid.Row="1" Margin="20,14">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>   <!-- 已配置计数 -->
+                    <RowDefinition Height="180"/>    <!-- 列表：固定高度，不再占满 -->
+                    <RowDefinition Height="Auto"/>   <!-- 类型 tab -->
+                    <RowDefinition Height="Auto"/>   <!-- 别名行 -->
+                    <RowDefinition Height="Auto"/>   <!-- 目标行 -->
+                    <RowDefinition Height="Auto"/>   <!-- 参数行 -->
+                    <RowDefinition Height="Auto"/>   <!-- 状态 -->
+                    <RowDefinition Height="Auto"/>   <!-- 按钮 -->
+                </Grid.RowDefinitions>
+
+                <TextBlock Grid.Row="0" Text="呼出输入框后输入 @别名，回车按类型打开：文件（可带参数）/ 文件夹 / 网址。"
+                           FontSize="12" Foreground="#AAA" Margin="0,0,0,10" TextWrapping="Wrap"/>
+
+                <TextBlock x:Name="CountText" Grid.Row="1" Text="已配置 · 0 条"
+                           FontSize="12" Foreground="#888" Margin="0,0,0,6"/>
+
+                <ListBox x:Name="AliasList" Grid.Row="2" Background="#1E1E1E" BorderBrush="#3C3C3C" BorderThickness="1"
+                         Foreground="White" SelectionMode="Single" SelectionChanged="AliasList_SelectionChanged"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                            <Setter Property="Padding" Value="8,9"/>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem">
+                                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                                            <ContentPresenter/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter TargetName="Bd" Property="Background" Value="#094771"/>
+                                            </Trigger>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Bd" Property="Background" Value="#2A2D2E"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="70"/>
+                                    <ColumnDefinition Width="60"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="{Binding Key}" FontSize="13" Foreground="#4FC3F7"
+                                           FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,0,6,0"/>
+                                <Border Grid.Column="1" CornerRadius="4" Width="60" Height="20"
+                                        VerticalAlignment="Center" HorizontalAlignment="Left"
+                                        x:Name="TypeBadge" Background="#333333">
+                                    <TextBlock x:Name="TypeLabel" Text="文件" FontSize="11" Foreground="#CCC"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               Loaded="TypeLabel_Loaded"/>
+                                </Border>
+                                <TextBlock Grid.Column="2" Text="{Binding Value.Target}" FontSize="12" Foreground="#CCC"
+                                           TextTrimming="CharacterEllipsis" ToolTip="{Binding Value.Target}" Margin="6,0,0,0"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <!-- 类型 tab：三个块，选中态高亮（贴近设计图，不用圆点 radio） -->
+                <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,12,0,0">
+                    <RadioButton x:Name="TypeFile" Content="文件" GroupName="LaunchType" IsChecked="True"
+                                 Style="{StaticResource TypeTabStyle}" Checked="TypeRadio_Checked"/>
+                    <RadioButton x:Name="TypeFolder" Content="文件夹" GroupName="LaunchType"
+                                 Style="{StaticResource TypeTabStyle}" Checked="TypeRadio_Checked"/>
+                    <RadioButton x:Name="TypeUrl" Content="网址" GroupName="LaunchType"
+                                 Style="{StaticResource TypeTabStyle}" Checked="TypeRadio_Checked"/>
+                </StackPanel>
+
+                <!-- 别名行 -->
+                <Grid Grid.Row="4" Margin="0,12,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="64"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="别名" FontSize="13" Foreground="#CCC" VerticalAlignment="Center"/>
+                    <TextBox x:Name="AliasTextBox" Grid.Column="1" Height="34" FontSize="14" Tag="例如 note"
+                             Background="#2E2E2E" Foreground="White" BorderBrush="#3C3C3C" BorderThickness="1"
+                             Padding="8,4" VerticalContentAlignment="Center" ToolTip="别名（不含 @ &amp; * 空格 - = 数字）"/>
+                </Grid>
+
+                <!-- 目标行 -->
+                <Grid Grid.Row="5" Margin="0,8,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="64"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="目标" FontSize="13" Foreground="#CCC" VerticalAlignment="Center"/>
+                    <TextBox x:Name="PathTextBox" Grid.Column="1" Height="34" FontSize="13" Tag="文件路径 / 文件夹路径 / https://…"
+                             Background="#2E2E2E" Foreground="White" BorderBrush="#3C3C3C" BorderThickness="1"
+                             Padding="8,4" VerticalContentAlignment="Center" ToolTip="文件路径 / 文件夹路径 / 网址"/>
+                    <Button x:Name="BrowseButton" Grid.Column="2" Content="浏览…" Height="34" MinWidth="76" Margin="8,0,0,0"
+                            Padding="12,4" Background="#0E639C" Foreground="White" BorderThickness="0"
+                            Cursor="Hand" Click="BrowseButton_Click"/>
+                </Grid>
+
+                <!-- 参数行 -->
+                <Grid x:Name="ArgsRow" Grid.Row="6" Margin="0,8,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="64"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="参数" FontSize="13" Foreground="#CCC" VerticalAlignment="Center"/>
+                    <TextBox x:Name="ArgsTextBox" Grid.Column="1" Height="34" FontSize="13" Tag="可选，例如 --new-window"
+                             Background="#2E2E2E" Foreground="White" BorderBrush="#3C3C3C" BorderThickness="1"
+                             Padding="8,4" VerticalContentAlignment="Center" ToolTip="仅文件类型：命令行参数，如 --new-window"/>
+                </Grid>
+
+                <TextBlock x:Name="StatusText" Grid.Row="7" Text="选中已有项可编辑；改完点「添加 / 更新」。改动自动保存。"
+                           FontSize="12" Foreground="#888" TextTrimming="CharacterEllipsis"
+                           Height="18" Margin="0,10,0,10"/>
+
+                <Grid Grid.Row="8" Margin="0,0,0,4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Orientation="Horizontal">
+                        <Button x:Name="AddButton" Content="添加 / 更新" Width="110" Height="34" Margin="0,0,10,0"
+                                Padding="8,6" Background="#0E639C" Foreground="White" BorderThickness="0"
+                                Cursor="Hand" Click="AddButton_Click"/>
+                        <Button x:Name="DeleteButton" Content="删除" Width="80" Height="34"
+                                Padding="8,6" Background="#3C3C3C" Foreground="White" BorderThickness="0"
+                                Cursor="Hand" Click="DeleteButton_Click"/>
+                    </StackPanel>
+                    <Button x:Name="DoneButton" Grid.Column="1" Content="完成" Width="80" Height="34"
+                            Padding="8,6" Background="#3C3C3C" Foreground="White" BorderThickness="0"
+                            Cursor="Hand" Click="CloseButton_Click"/>
+                </Grid>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

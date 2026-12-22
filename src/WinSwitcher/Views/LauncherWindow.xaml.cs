@@ -14,7 +14,7 @@ using WinSwitcher.Services;
 
 namespace WinSwitcher.Views;
 
-/// <summary>候选列表中的一行。</summary>
+/// <summary>候选列表中的一行。Window 或 FileEntry 二选一：窗口切换 vs 打开文件。</summary>
 public sealed class CandidateItem
 {
     public string Index { get; set; } = "";
@@ -22,6 +22,8 @@ public sealed class CandidateItem
     public string Title { get; set; } = "";
     public string ProcessName { get; set; } = "";
     public WindowInfo? Window { get; set; }
+    /// <summary>@ 模式：要打开的结构化目标；非 null 表示这是文件候选项。</summary>
+    public FileAliasEntry? FileEntry { get; set; }
 }
 
 /// <summary>
@@ -37,6 +39,7 @@ public partial class LauncherWindow : Window
     private static readonly Brush OrangeBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0xB7, 0x4F));
     private static readonly Brush RedBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B));
     private static readonly Brush GreenBrush = new SolidColorBrush(Color.FromRgb(0x81, 0xC7, 0x84));
+    private static readonly Brush PurpleBrush = new SolidColorBrush(Color.FromRgb(0xBA, 0x9C, 0xF7));
 
     private enum InputMode
     {
@@ -44,14 +47,17 @@ public partial class LauncherWindow : Window
         SetAlias,        // &别名：数字选窗 → 回车绑定
         BindHotkeySlot,  // *N：等待输入槽位数字
         BindHotkeyPick,  // *N + 空格：选窗口 → 回车绑定槽位
+        OpenFile,        // @别名：候选列表显示已配置文件别名 → 回车打开
     }
 
     private readonly AliasStore _aliases;
     private readonly SlotStore _slots;
+    private readonly FileAliasStore _fileAliases;
     private readonly Action<string>? _notify; // 激活失败等提示（托盘气泡）
 
     private List<WindowInfo> _all = new();
     private List<WindowInfo> _filtered = new();
+    private IReadOnlyList<KeyValuePair<string, FileAliasEntry>> _filteredFiles = new List<KeyValuePair<string, FileAliasEntry>>(); // @ 模式：别名 → 目标
     private int _page;
     private InputMode _mode = InputMode.Switch;
 
@@ -59,10 +65,11 @@ public partial class LauncherWindow : Window
     private string _pendingAlias = "";
     private int _pendingSlot = -1;
 
-    public LauncherWindow(AliasStore aliases, SlotStore slots, Action<string>? notify = null)
+    public LauncherWindow(AliasStore aliases, SlotStore slots, FileAliasStore fileAliases, Action<string>? notify = null)
     {
         _aliases = aliases;
         _slots = slots;
+        _fileAliases = fileAliases;
         _notify = notify;
         InitializeComponent();
         Deactivated += (_, _) => Hide(); // 失焦自动隐藏
@@ -119,6 +126,7 @@ public partial class LauncherWindow : Window
         {
             InputMode.SetAlias => ("设置别名", CyanBrush),
             InputMode.BindHotkeySlot or InputMode.BindHotkeyPick => ("绑定 Win+数字", OrangeBrush),
+            InputMode.OpenFile => ("打开文件", PurpleBrush),
             _ => ("搜索窗口", GrayBrush)
         };
         ModeTag.Text = text;
@@ -143,11 +151,12 @@ public partial class LauncherWindow : Window
             return;
         }
 
-        // 全角前缀归一化为半角，兼容中文输入法下输入的 ＆ ＊（审查 #8）
+        // 全角前缀归一化为半角，兼容中文输入法下输入的 ＆ ＊ ＠（审查 #8）
         char first = text[0] switch
         {
             '\uFF06' => '&',  // ＆
             '\uFF0A' => '*',  // ＊
+            '\uFF20' => '@',  // ＠
             _ => text[0]
         };
         if (first == '&')
@@ -155,6 +164,20 @@ public partial class LauncherWindow : Window
             SetMode(InputMode.SetAlias);
             _pendingAlias = text.Substring(1);
             UpdateAliasHint();
+            return;
+        }
+
+        if (first == '@')
+        {
+            SetMode(InputMode.OpenFile);
+            string alias = text.Substring(1);
+            int count = _fileAliases.GetAll().Count;
+            ShowHint(count == 0
+                ? "尚未配置文件别名，请从托盘「文件别名」中添加"
+                : (string.IsNullOrEmpty(alias)
+                    ? $"输入文件别名过滤 · 共 {count} 条 · 数字键选中并打开 · -/= 翻页"
+                    : $"文件别名「{alias}」· 数字键选中并打开 · -/= 翻页"),
+                PurpleBrush);
             return;
         }
 
@@ -203,11 +226,20 @@ public partial class LauncherWindow : Window
 
     private void ApplyFilter()
     {
-        _filtered = _mode switch
+        if (_mode == InputMode.OpenFile)
         {
-            InputMode.Switch => SearchEngine.Filter(_all, InputBox.Text, _aliases),
-            _ => _all.OrderBy(w => w.Title, StringComparer.OrdinalIgnoreCase).ToList()
-        };
+            // @别名：按别名过滤已配置文件映射（精确命中优先）
+            string alias = InputBox.Text.Length > 0 ? InputBox.Text.Substring(1) : "";
+            _filteredFiles = _fileAliases.Filter(alias);
+        }
+        else
+        {
+            _filtered = _mode switch
+            {
+                InputMode.Switch => SearchEngine.Filter(_all, InputBox.Text, _aliases),
+                _ => _all.OrderBy(w => w.Title, StringComparer.OrdinalIgnoreCase).ToList()
+            };
+        }
         _page = 0;
         RenderPage();
     }
@@ -215,21 +247,50 @@ public partial class LauncherWindow : Window
     private void RenderPage()
     {
         int start = _page * PageSize;
-        var pageItems = _filtered.Skip(start).Take(PageSize).ToList();
-
         var items = new List<CandidateItem>();
-        for (int i = 0; i < pageItems.Count; i++)
+
+        if (_mode == InputMode.OpenFile)
         {
-            int slot = i + 1;            // 1..10
-            string key = slot == 10 ? "0" : slot.ToString();
-            items.Add(new CandidateItem
+            var pageFiles = _filteredFiles.Skip(start).Take(PageSize).ToList();
+            for (int i = 0; i < pageFiles.Count; i++)
             {
-                Index = key,
-                Icon = pageItems[i].Icon,
-                Title = pageItems[i].Title,
-                ProcessName = pageItems[i].ProcessName,
-                Window = pageItems[i]
-            });
+                int slot = i + 1;
+                string key = slot == 10 ? "0" : slot.ToString();
+                var entry = pageFiles[i].Value;
+                string typeTag = entry.Type switch
+                {
+                    LaunchTargetType.Folder => "[文件夹] ",
+                    LaunchTargetType.Url => "[网址] ",
+                    _ => ""
+                };
+                items.Add(new CandidateItem
+                {
+                    Index = key,
+                    Icon = IconCache.GetTargetIcon(entry),
+                    Title = "@" + pageFiles[i].Key,
+                    ProcessName = typeTag + entry.Target +
+                                 (entry.Type == LaunchTargetType.File && !string.IsNullOrWhiteSpace(entry.Arguments)
+                                     ? "  " + entry.Arguments : ""),
+                    FileEntry = entry
+                });
+            }
+        }
+        else
+        {
+            var pageItems = _filtered.Skip(start).Take(PageSize).ToList();
+            for (int i = 0; i < pageItems.Count; i++)
+            {
+                int slot = i + 1;            // 1..10
+                string key = slot == 10 ? "0" : slot.ToString();
+                items.Add(new CandidateItem
+                {
+                    Index = key,
+                    Icon = pageItems[i].Icon,
+                    Title = pageItems[i].Title,
+                    ProcessName = pageItems[i].ProcessName,
+                    Window = pageItems[i]
+                });
+            }
         }
 
         CandidateList.ItemsSource = items;
@@ -318,6 +379,9 @@ public partial class LauncherWindow : Window
             case InputMode.BindHotkeyPick:
                 CommitSlot();
                 break;
+            case InputMode.OpenFile:
+                OpenSelectedFile();
+                break;
         }
     }
 
@@ -350,6 +414,12 @@ public partial class LauncherWindow : Window
             case InputMode.BindHotkeySlot:
                 // 数字键是槽位号：已有槽位数字则拦截多余输入，否则放行进入文本框
                 return InputBox.Text.Length >= 2;
+
+            case InputMode.OpenFile:
+                // 越界数字不可误打开当前选中项（与 Switch 一致）
+                if (SelectAt(position.Value - 1))
+                    OpenSelectedFile();
+                return true;
 
             default:
                 return false;
@@ -441,7 +511,8 @@ public partial class LauncherWindow : Window
 
     private void NextPage()
     {
-        int maxPage = Math.Max(0, (_filtered.Count - 1) / PageSize);
+        int total = _mode == InputMode.OpenFile ? _filteredFiles.Count : _filtered.Count;
+        int maxPage = Math.Max(0, (total - 1) / PageSize);
         if (_page >= maxPage) return; // 停住，不回绕
         _page++;
         RenderPage();
@@ -453,11 +524,13 @@ public partial class LauncherWindow : Window
         InputBox.Focus();
     }
 
-    /// <summary>双击候选项直接激活（Switch 模式）；绑定模式双击等同于选中。</summary>
+    /// <summary>双击候选项：Switch 激活窗口，OpenFile 打开文件；绑定模式双击等同于选中。</summary>
     private void CandidateList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
         if (_mode == InputMode.Switch)
             ActivateSelected();
+        else if (_mode == InputMode.OpenFile)
+            OpenSelectedFile();
     }
 
     private void ActivateSelected()
@@ -479,6 +552,44 @@ public partial class LauncherWindow : Window
             var (ok, detail) = WindowActivator.Activate(handle);
             if (!ok)
                 _notify?.Invoke($"激活窗口失败（{detail}）。目标可能已关闭或需要管理员权限。");
+        }));
+    }
+
+    /// <summary>@ 模式：按类型打开选中的目标。文件可带参数；文件夹/网址交给系统默认程序。</summary>
+    private void OpenSelectedFile()
+    {
+        if (CandidateList.SelectedItem is not CandidateItem { FileEntry: not null } item)
+        {
+            ShowHint("请先用数字键选择要打开的目标", RedBrush);
+            return;
+        }
+
+        var entry = item.FileEntry!;
+        Hide();
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = entry.Target,
+                    UseShellExecute = true,
+                    Verb = "open"
+                };
+                if (entry.Type == LaunchTargetType.File && !string.IsNullOrWhiteSpace(entry.Arguments))
+                    psi.Arguments = entry.Arguments;
+                Process.Start(psi);
+            }
+            catch (Exception ex)
+            {
+                string label = entry.Type switch
+                {
+                    LaunchTargetType.Folder => "文件夹",
+                    LaunchTargetType.Url => "网址",
+                    _ => "文件"
+                };
+                _notify?.Invoke($"打开{label}失败：{ex.Message}。目标可能已失效。");
+            }
         }));
     }
 }
