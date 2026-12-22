@@ -16,6 +16,7 @@ public sealed class TrayService : IDisposable
     private readonly TrayMenu _menu;
     private readonly Window _anchor;        // 隐藏的 WPF 窗口，作为菜单的 PlacementTarget
     private readonly IntPtr _iconHandle;    // GetHicon 产生的原生句柄，需在 Dispose 时释放（审查 #12）
+    private IntPtr _foregroundBeforeMenu;   // 打开右键菜单前的前台窗口，关闭后恢复（审查 #8）
 
     public event Action? ShowRequested;
     public event Action? SettingsRequested;
@@ -29,6 +30,7 @@ public sealed class TrayService : IDisposable
         _menu.SettingsRequested += (_, _) => SettingsRequested?.Invoke();
         _menu.FileAliasesRequested += (_, _) => FileAliasesRequested?.Invoke();
         _menu.ExitRequested += (_, _) => ExitRequested?.Invoke();
+        _menu.Closed += (_, _) => RestoreFocusAfterMenu();
 
         // 托盘图标是 WinForms 的，右键弹出 WPF ContextMenu 时应用没有焦点上下文，
         // 导致点击外部无法关闭菜单。用一个隐藏 WPF 窗口作 PlacementTarget，
@@ -39,6 +41,7 @@ public sealed class TrayService : IDisposable
             Height = 1,
             WindowStyle = WindowStyle.None,
             ShowInTaskbar = false,
+            ShowActivated = false, // 启动/自启时不抢占前台焦点（审查 #8）
             AllowsTransparency = true,
             Background = null,
             Left = -100,
@@ -74,9 +77,26 @@ public sealed class TrayService : IDisposable
         if (e.Button != MouseButtons.Right)
             return;
 
+        // 记录打开菜单前的前台窗口，菜单关闭后把焦点还给它，避免停在不可见的 anchor 上
+        _foregroundBeforeMenu = NativeMethods.GetForegroundWindow();
         // 让 anchor 获得焦点上下文，菜单才能响应"点击外部关闭"
         _anchor.Activate();
         _menu.IsOpen = true;
+    }
+
+    /// <summary>菜单关闭后：若焦点停在不可见的 anchor 上，恢复打开菜单前的前台窗口。</summary>
+    private void RestoreFocusAfterMenu()
+    {
+        try
+        {
+            nint anchorHwnd = new WindowInteropHelper(_anchor).Handle;
+            if (NativeMethods.GetForegroundWindow() != anchorHwnd)
+                return; // 焦点已自然回到别处，不抢
+            if (_foregroundBeforeMenu != IntPtr.Zero && _foregroundBeforeMenu != anchorHwnd
+                && NativeMethods.IsWindow(_foregroundBeforeMenu))
+                NativeMethods.SetForegroundWindow(_foregroundBeforeMenu);
+        }
+        catch { /* 忽略 */ }
     }
 
     public void Notify(string message)

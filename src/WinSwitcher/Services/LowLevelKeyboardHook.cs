@@ -24,8 +24,8 @@ public sealed class LowLevelKeyboardHook : IDisposable
     private IntPtr _hookHandle = IntPtr.Zero;
     private NativeMethods.HookProc? _hookProc; // 保持引用，防止被 GC 回收
 
-    // 已吞掉的数字 vk（0x30-0x39），0 表示当前没有待配套的吞键
-    private int _swallowedDigitVk;
+    // 已吞掉、等待配套 keyup 的数字 vk 集合；用集合支持快速连续按两个不同数字时各自吞掉 keyup
+    private readonly HashSet<int> _swallowedDigitVks = new();
     // 刚吞过组合：接下来的那一次 Win keyup 需要吞掉，防止弹开始菜单
     private bool _suppressNextWinKeyUp;
 
@@ -57,6 +57,9 @@ public sealed class LowLevelKeyboardHook : IDisposable
         NativeMethods.UnhookWindowsHookEx(_hookHandle);
         _hookHandle = IntPtr.Zero;
         _hookProc = null;
+        // 暂停/恢复时清零吞键状态，避免恢复后误吞一次无关按键（审查 #低）
+        _swallowedDigitVks.Clear();
+        _suppressNextWinKeyUp = false;
     }
 
     /// <summary>钩子回调：必须在微秒级返回。</summary>
@@ -109,7 +112,7 @@ public sealed class LowLevelKeyboardHook : IDisposable
             new Action(() => _activateOnUiThread(target)));
 
         // 记录吞键状态：数字 keyup 与随后一次 Win keyup 都要吞掉
-        _swallowedDigitVk = vk;
+        _swallowedDigitVks.Add(vk);
         _suppressNextWinKeyUp = true;
         return true;
     }
@@ -117,12 +120,9 @@ public sealed class LowLevelKeyboardHook : IDisposable
     /// <summary>返回 true 表示吞掉按键。</summary>
     private bool HandleKeyUp(int vk)
     {
-        // ① 配套吞掉数字 keyup
-        if (_swallowedDigitVk != 0 && vk == _swallowedDigitVk)
-        {
-            _swallowedDigitVk = 0; // 只吞这一次
+        // ① 配套吞掉数字 keyup（每个数字只吞一次）
+        if (_swallowedDigitVks.Remove(vk))
             return true;
-        }
 
         // ② 吞掉随后的那一次 Win keyup，防止系统因组合不完整而弹开始菜单
         if (_suppressNextWinKeyUp && (vk == NativeMethods.VK_LWIN_UP || vk == NativeMethods.VK_RWIN_UP))

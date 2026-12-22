@@ -87,17 +87,23 @@ public partial class LauncherWindow : Window
         };
     }
 
-    /// <summary>呼出：定位到鼠标所在显示器中心，重置模式与输入，刷新候选，聚焦输入框。</summary>
+    /// <summary>
+    /// 呼出：定位到鼠标所在显示器中心，复位模式与输入，刷新候选，聚焦输入框。
+    /// 本窗口每次呼出都是全新实例（新 HWND），DWM 表面必然空白，
+    /// 因此固定是空白输入 + 第 1 页，不存在旧页/旧光标残留导致的跳变。
+    /// </summary>
     public void Popup()
     {
         ResetMode();
         InputBox.Clear();
         _aliases.Prune();
-        RefreshWindows();
+        RefreshWindows(); // 重新枚举窗口并按空输入渲染第 1 页
 
-        Show();
-        // 句柄就绪后用 SetWindowPos 按物理像素居中，正确处理多显示器不同缩放（审查 #5）
+        // 关键：先确保句柄就绪并按物理像素居中，再 Show()。
+        // 若先 Show() 再定位，窗口会先在默认位置闪现一帧、再跳到屏幕正中（新窗口每次重建时必现）。
+        new WindowInteropHelper(this).EnsureHandle();
         DisplayService.CenterWindowOnActiveMonitor(this);
+        Show();
         Activate();
         Keyboard.Focus(InputBox);
         InputBox.Focus();
@@ -173,10 +179,10 @@ public partial class LauncherWindow : Window
             string alias = text.Substring(1);
             int count = _fileAliases.GetAll().Count;
             ShowHint(count == 0
-                ? "尚未配置文件别名，请从托盘「文件别名」中添加"
+                ? "尚未配置文件别名，请从托盘「配置」中添加"
                 : (string.IsNullOrEmpty(alias)
-                    ? $"输入文件别名过滤 · 共 {count} 条 · 数字键选中并打开 · -/= 翻页"
-                    : $"文件别名「{alias}」· 数字键选中并打开 · -/= 翻页"),
+                    ? $"输入文件别名过滤 · 共 {count} 条 · 数字键选中即打开 · -/= 翻页"
+                    : $"文件别名「{alias}」· 数字键选中即打开 · -/= 翻页"),
                 PurpleBrush);
             return;
         }
@@ -304,6 +310,9 @@ public partial class LauncherWindow : Window
         UpdateModeFromText();
         ApplyFilter();
     }
+
+    /// <summary>单行输入框忽略滚轮，避免文字上下滑动。</summary>
+    private void InputBox_PreviewMouseWheel(object sender, MouseWheelEventArgs e) => e.Handled = true;
 
     /// <summary>
     /// 键盘处理挂在 Window 级（PreviewKeyDown 隧道事件），这样即使点击列表项后
@@ -524,9 +533,13 @@ public partial class LauncherWindow : Window
         InputBox.Focus();
     }
 
-    /// <summary>双击候选项：Switch 激活窗口，OpenFile 打开文件；绑定模式双击等同于选中。</summary>
+    /// <summary>双击候选项：Switch 激活窗口，OpenFile 打开文件；绑定模式双击不触发。
+    /// 必须确认点击落在某个 ListBoxItem 上，避免双击空白/滚动条误操作当前选中项（审查 #4）。</summary>
     private void CandidateList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
+        if (ItemsControl.ContainerFromElement(CandidateList, e.OriginalSource as DependencyObject) is not ListBoxItem)
+            return;
+
         if (_mode == InputMode.Switch)
             ActivateSelected();
         else if (_mode == InputMode.OpenFile)
@@ -578,7 +591,7 @@ public partial class LauncherWindow : Window
                 };
                 if (entry.Type == LaunchTargetType.File && !string.IsNullOrWhiteSpace(entry.Arguments))
                     psi.Arguments = entry.Arguments;
-                Process.Start(psi);
+                using var process = Process.Start(psi);
             }
             catch (Exception ex)
             {

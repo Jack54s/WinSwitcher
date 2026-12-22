@@ -6,6 +6,28 @@
         Topmost="True" ShowInTaskbar="False" ResizeMode="NoResize"
         WindowStartupLocation="Manual" SizeToContent="Manual"
         PreviewKeyDown="Window_PreviewKeyDown">
+    <Window.Resources>
+        <!-- 呼出输入框：严格单行、禁滚轮、禁虚线焦点框，字形不被裁切 -->
+        <Style x:Key="LauncherInputStyle" TargetType="TextBox">
+            <Setter Property="OverridesDefaultStyle" Value="True"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="AcceptsReturn" Value="False"/>
+            <Setter Property="TextWrapping" Value="NoWrap"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <ScrollViewer x:Name="PART_ContentHost"
+                                      Focusable="False"
+                                      HorizontalScrollBarVisibility="Hidden"
+                                      VerticalScrollBarVisibility="Hidden"
+                                      VerticalContentAlignment="Center"
+                                      VerticalAlignment="Stretch"
+                                      Margin="{TemplateBinding Padding}"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
     <Border Margin="12" CornerRadius="10" Background="#232323" BorderBrush="#3C3C3C" BorderThickness="1">
         <Border.Effect>
             <DropShadowEffect BlurRadius="18" ShadowDepth="4" Opacity="0.5" Color="Black"/>
@@ -28,8 +50,10 @@
                 <TextBlock Text="›" FontSize="22" Foreground="#4FC3F7" VerticalAlignment="Center" Margin="0,0,10,0"/>
                 <TextBox x:Name="InputBox" Grid.Column="1" FontSize="20" Foreground="White"
                          CaretBrush="White" Background="Transparent" BorderThickness="0"
-                         VerticalContentAlignment="Center" Padding="0,4"
-                         TextChanged="InputBox_TextChanged"/>
+                         Style="{StaticResource LauncherInputStyle}"
+                         MinHeight="34" VerticalContentAlignment="Center" Padding="0,2"
+                         TextChanged="InputBox_TextChanged"
+                         PreviewMouseWheel="InputBox_PreviewMouseWheel"/>
                 <TextBlock x:Name="ModeTag" Grid.Column="2" FontSize="12" Foreground="#888"
                            VerticalAlignment="Center" Margin="10,0,2,0" Text="搜索窗口"/>
             </Grid>

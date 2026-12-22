@@ -10,7 +10,11 @@ namespace WinSwitcher;
 public partial class App : Application
 {
     private static Mutex? _singleInstance;
-    private LauncherWindow? _launcher;
+    private AliasStore? _aliases;
+    private SlotStore? _slots;
+    private Window? _hotkeyMessageWindow;   // 常驻隐藏窗口，仅用于接收全局热键消息（不随呼出窗口销毁）
+    private LauncherWindow? _activeLauncher;   // 当前（可能已隐藏）的呼出窗口
+    private LauncherWindow? _standbyLauncher;  // 预创建的干净备用窗口，下次呼出直接使用
     private TrayService? _tray;
     private HotkeyService? _hotkey;
     private LowLevelKeyboardHook? _slotHook;
@@ -29,6 +33,9 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        // 呼出窗口每次重建，不能让「最后一个窗口关闭」导致整个程序退出
+        ShutdownMode = ShutdownMode.OnExplicitShutdown;
+
         // 单实例：已有一个实例在跑则直接退出
         _singleInstance = new Mutex(true, "WinSwitcher_SingleInstance", out bool createdNew);
         if (!createdNew)
@@ -46,7 +53,7 @@ public partial class App : Application
         if (_appSettings.VkCode > 0)
             parsed = HotkeyParser.ParseModifiers(_appSettings.Modifiers, (uint)_appSettings.VkCode);
         else
-            parsed = HotkeyParser.TryParse(_appSettings.Modifiers, _appSettings.Key);
+            parsed = HotkeyParser.TryParseLegacy(_appSettings.Modifiers, _appSettings.Key);
         if (parsed is not null)
         {
             _hotkeyMods = parsed.Value.mods;
@@ -54,8 +61,8 @@ public partial class App : Application
         }
 
         // 共享的内存存储：别名 / 槽位；文件别名持久化（与 settings.json 同目录）
-        var aliases = new AliasStore();
-        var slots = new SlotStore();
+        _aliases = new AliasStore();
+        _slots = new SlotStore();
         _fileAliases = new FileAliasStore(_settings.ConfigDirectory);
 
         _tray = new TrayService();
@@ -64,16 +71,18 @@ public partial class App : Application
         _tray.FileAliasesRequested += OpenFileAliases;
         _tray.ExitRequested += () => Shutdown();
 
-        // 激活失败统一用托盘气泡提示（此时输入框通常已隐藏，HintText 不可见）
-        _launcher = new LauncherWindow(aliases, slots, _fileAliases, msg => _tray.Notify(msg));
-
-        _hotkey = new HotkeyService(_launcher);
+        // 全局热键挂在一个常驻隐藏窗口上，与呼出窗口解耦（呼出窗口每次重建）
+        _hotkeyMessageWindow = new Window();
+        _hotkey = new HotkeyService(_hotkeyMessageWindow);
         _hotkey.HotkeyPressed += ShowLauncher;
         _hotkey.RegistrationFailed += msg => _tray.Notify(msg);
         _hotkey.Register(_hotkeyMods, _hotkeyVk);
 
+        // 预创建一个干净备用窗口，保证首次呼出也是毫秒级
+        _standbyLauncher = CreateLauncher();
+
         // Win+0..9 槽位拦截：回调投递到主线程后执行激活（组合拳）
-        _slotHook = new LowLevelKeyboardHook(slots, hwnd =>
+        _slotHook = new LowLevelKeyboardHook(_slots, hwnd =>
         {
             var (ok, detail) = WindowActivator.Activate(hwnd);
             if (!ok)
@@ -83,10 +92,23 @@ public partial class App : Application
             _tray.Notify("Win+数字 槽位钩子安装失败，槽位功能不可用。");
     }
 
+    /// <summary>创建一个新的呼出窗口实例（激活失败统一用托盘气泡提示）。</summary>
+    private LauncherWindow CreateLauncher() =>
+        new(_aliases!, _slots!, _fileAliases!, msg => _tray?.Notify(msg));
+
     private void ShowLauncher()
     {
-        // 设置/配置窗口打开时仍可呼出输入框（用户要求）；不再阻止
-        _launcher?.Popup();
+        // 每次呼出都换用一个全新 HWND：DWM 合成表面必然是全新的，
+        // 不可能残留上一页列表或旧的输入文本/光标位置（彻底消除跳转与光标位移闪烁）。
+        // 关闭上一次的窗口，启用预创建的干净备用实例。
+        _activeLauncher?.Close();
+        _activeLauncher = _standbyLauncher ?? CreateLauncher();
+        _standbyLauncher = null;
+        _activeLauncher.Popup();
+
+        // 空闲时再预备下一个干净实例，不拖慢本次呼出
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background,
+            new Action(() => _standbyLauncher ??= CreateLauncher()));
     }
 
     /// <summary>呼出键设置窗口：非模态，可与其他窗口并存，重复点击只激活已有窗口。</summary>

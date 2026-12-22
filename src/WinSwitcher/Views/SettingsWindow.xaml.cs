@@ -36,6 +36,12 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         RefreshKeyText();
         PreviewKeyDown += SettingsWindow_PreviewKeyDown;
+        // 录制中窗口失去焦点（切到别的应用、或按 Win+数字触发系统切换）时自动结束录制并恢复
+        // 全局热键/钩子，否则暂停状态会一直保持，用户会以为程序坏了（审查 #5）
+        Deactivated += (_, _) =>
+        {
+            if (_recording) StopRecording();
+        };
         // 录制热键时禁用输入法，避免中文输入法把按键变成 ImeProcessed / 全角字符（审查 #8）
         InputMethod.SetIsInputMethodEnabled(this, false);
     }

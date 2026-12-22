@@ -10,7 +10,8 @@ namespace WinSwitcher.Services;
 /// </summary>
 public sealed class AliasStore
 {
-    private readonly Dictionary<string, Binding> _aliases = new(StringComparer.OrdinalIgnoreCase);
+    // 别名大小写敏感：abc 与 Abc 是不同别名（用户确认，审查 #6c）
+    private readonly Dictionary<string, Binding> _aliases = new(StringComparer.Ordinal);
 
     // 关键字符：不得出现在别名中（架构 3.2）
     private static readonly char[] Forbidden =

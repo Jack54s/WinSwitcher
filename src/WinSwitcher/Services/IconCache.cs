@@ -21,22 +21,43 @@ namespace WinSwitcher.Services;
 public static class IconCache
 {
     private sealed record Entry(string Name, ImageSource? Icon, long CachedAt);
+    private sealed record FileEntry(ImageSource? Icon, long CachedAt);
 
     private static readonly ConcurrentDictionary<int, Entry> Cache = new();
-    private static readonly ConcurrentDictionary<string, ImageSource?> FileCache = new(StringComparer.OrdinalIgnoreCase);
-    private const long TtlTicks = TimeSpan.TicksPerMinute; // 缓存 1 分钟
+    private static readonly ConcurrentDictionary<string, FileEntry> FileCache = new(StringComparer.OrdinalIgnoreCase);
+    private const long TtlTicks = TimeSpan.TicksPerMinute;       // 成功图标缓存 1 分钟
+    private const long FailTtlTicks = TimeSpan.TicksPerSecond * 10; // 失败结果只缓存 10 秒，避免永久缓存一次失败（审查 #低）
+
+    /// <summary>带 TTL 的文件/目标图标缓存：成功缓存 1 分钟、失败缓存 10 秒。</summary>
+    private static ImageSource? GetOrExtract(string key, Func<string, ImageSource?> extractor)
+    {
+        long now = DateTime.UtcNow.Ticks;
+        if (FileCache.TryGetValue(key, out var cached))
+        {
+            long ttl = cached.Icon is not null ? TtlTicks : FailTtlTicks;
+            if (now - cached.CachedAt < ttl)
+                return cached.Icon;
+        }
+        ImageSource? icon;
+        try { icon = extractor(key); }
+        catch { icon = null; }
+        FileCache[key] = new FileEntry(icon, now);
+        return icon;
+    }
 
     /// <summary>一次取进程名与图标；拿不到时进程名为空、图标为 null。
     /// 传入 hWnd 可在读不到 exe 路径（提权进程）时从窗口直接取图标兜底。</summary>
     public static (string name, ImageSource? icon) Get(int pid, nint hWnd = 0)
     {
         long now = DateTime.UtcNow.Ticks;
+        // 先用传入 pid 查（UWP 宿主 pid 也命中），避免每次都遍历子窗口
         if (Cache.TryGetValue(pid, out var cached) && now - cached.CachedAt < TtlTicks)
             return (cached.Name, cached.Icon);
 
         string name = string.Empty;
         ImageSource? icon = null;
         string? path = null;
+        int iconPid = pid;
 
         try
         {
@@ -51,6 +72,29 @@ public static class IconCache
             // 系统进程 / 权限不足 / 进程已退出
         }
 
+        // UWP 应用（如「设置」）的顶层窗口属于 ApplicationFrameHost.exe，
+        // 图标是框架通用图标；真实应用图标在 Windows.UI.Core.CoreWindow 子窗口的进程里
+        // （如 SystemSettings.exe → 齿轮）。改从那个进程取路径与图标。
+        if (hWnd != 0 && IsAppFrameHost(path))
+        {
+            int realPid = FindCoreWindowPid(hWnd);
+            if (realPid > 0 && realPid != pid)
+            {
+                try
+                {
+                    using var realProc = Process.GetProcessById(realPid);
+                    string? realPath = GetProcessImagePath(realPid) ?? SafeMainModulePath(realProc);
+                    if (!string.IsNullOrEmpty(realPath))
+                    {
+                        name = realProc.ProcessName;
+                        path = realPath;
+                        iconPid = realPid;
+                    }
+                }
+                catch { /* 真实进程已退出，沿用框架图标 */ }
+            }
+        }
+
         if (!string.IsNullOrEmpty(path))
             icon = Extract(path);
 
@@ -60,7 +104,35 @@ public static class IconCache
 
         var entry = new Entry(name, icon, now);
         Cache[pid] = entry;
+        // 同时按真实进程 pid 缓存，便于其它同宿主窗口复用
+        if (iconPid != pid)
+            Cache[iconPid] = entry;
         return (entry.Name, entry.Icon);
+    }
+
+    /// <summary>路径是否为 UWP 应用容器宿主 ApplicationFrameHost.exe。</summary>
+    private static bool IsAppFrameHost(string? path) =>
+        !string.IsNullOrEmpty(path)
+        && string.Equals(Path.GetFileName(path), "ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>从 UWP 顶层窗口的子窗口 Windows.UI.Core.CoreWindow 取真实应用进程 PID。</summary>
+    private static int FindCoreWindowPid(nint hWnd)
+    {
+        int realPid = 0;
+        NativeMethods.EnumWindowsProc cb = (child, _) =>
+        {
+            var sb = new System.Text.StringBuilder(256);
+            int n = NativeMethods.GetClassName(child, sb, sb.Capacity);
+            if (n > 0 && string.Equals(sb.ToString(), "Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase))
+            {
+                NativeMethods.GetWindowThreadProcessId(child, out uint pid);
+                if (pid != 0) { realPid = (int)pid; return false; } // 找到即停止
+            }
+            return true;
+        };
+        try { NativeMethods.EnumChildWindows(hWnd, cb, IntPtr.Zero); }
+        catch { /* 忽略 */ }
+        return realPid;
     }
 
     /// <summary>通过 WM_GETICON 取窗口图标；返回窗口自有的 HICON，调用方不要 DestroyIcon。</summary>
@@ -118,19 +190,7 @@ public static class IconCache
     {
         if (string.IsNullOrWhiteSpace(path))
             return null;
-        return FileCache.GetOrAdd(path, p =>
-        {
-            try
-            {
-                if (Directory.Exists(p))
-                    return GetFolderIcon();
-                return Extract(p);
-            }
-            catch
-            {
-                return null;
-            }
-        });
+        return GetOrExtract(path, p => Directory.Exists(p) ? GetFolderIcon() : Extract(p));
     }
 
     /// <summary>按结构化目标取图标：文件夹用系统文件夹图标，网址用默认浏览器图标，文件用关联图标。</summary>
@@ -143,21 +203,11 @@ public static class IconCache
             LaunchTargetType.Url => "__browser__",
             _ => "file:" + entry.Target
         };
-        return FileCache.GetOrAdd(key, _ =>
+        return GetOrExtract(key, _ => key switch
         {
-            try
-            {
-                return key switch
-                {
-                    "__folder__" => GetFolderIcon(),
-                    "__browser__" => GetDefaultBrowserIcon(),
-                    _ => Extract(entry.Target)
-                };
-            }
-            catch
-            {
-                return null;
-            }
+            "__folder__" => GetFolderIcon(),
+            "__browser__" => GetDefaultBrowserIcon(),
+            _ => Extract(entry.Target)
         });
     }
 
@@ -212,20 +262,23 @@ public static class IconCache
         return null;
     }
 
-    /// <summary>AssocQueryString(ASSOCSTR_EXECUTABLE, ".html") 返回默认浏览器 exe 路径。</summary>
+    /// <summary>AssocQueryString(ASSOCSTR_EXECUTABLE, ".html") 返回默认浏览器 exe 路径。
+    /// 第一次 pszOut=null 仅查询所需长度，成功时返回 S_FALSE(1) 而非 S_OK(0)（审查 #7）。</summary>
     private static string? QueryDefaultBrowserExe()
     {
+        const int S_OK = 0;
+        const int S_FALSE = 1;
         uint size = 0;
         int hr = NativeMethods.AssocQueryString(
             NativeMethods.ASSOCF_NONE, NativeMethods.ASSOCSTR_EXECUTABLE,
             ".html", null, null, ref size);
-        if (hr != 0 || size == 0) return null;
+        if ((hr != S_OK && hr != S_FALSE) || size == 0) return null;
 
         var sb = new StringBuilder((int)size + 1);
         hr = NativeMethods.AssocQueryString(
             NativeMethods.ASSOCF_NONE, NativeMethods.ASSOCSTR_EXECUTABLE,
             ".html", null, sb, ref size);
-        if (hr != 0) return null;
+        if (hr != S_OK) return null;
         return sb.ToString().Trim('"');
     }
 
