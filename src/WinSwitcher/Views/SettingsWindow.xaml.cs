@@ -40,7 +40,7 @@ public partial class SettingsWindow : Window
         // 全局热键/钩子，否则暂停状态会一直保持，用户会以为程序坏了（审查 #5）
         Deactivated += (_, _) =>
         {
-            if (_recording) StopRecording();
+            if (_recording) StopRecording("录制已取消（窗口失焦），快捷键未改变");
         };
         // 录制热键时禁用输入法，避免中文输入法把按键变成 ImeProcessed / 全角字符（审查 #8）
         InputMethod.SetIsInputMethodEnabled(this, false);
@@ -89,7 +89,7 @@ public partial class SettingsWindow : Window
 
         if (key == Key.Escape || e.Key == Key.Escape)
         {
-            StopRecording();
+            StopRecording("已取消录制，快捷键未改变");
             e.Handled = true;
             return;
         }
@@ -129,11 +129,17 @@ public partial class SettingsWindow : Window
         e.Handled = true;
     }
 
-    private void StopRecording()
+    /// <summary>结束录制并恢复全局输入；cancelStatus 非空时同步更新状态文案，避免失焦/取消后仍停留在录制提示。</summary>
+    private void StopRecording(string? cancelStatus = null)
     {
         _recording = false;
         _resumeInputs?.Invoke();
         RecordButton.Content = "录制新组合键";
+        if (cancelStatus is not null)
+        {
+            StatusText.Text = cancelStatus;
+            StatusText.Foreground = System.Windows.Media.Brushes.Gray;
+        }
     }
 
     private static bool IsModifier(Key key) =>

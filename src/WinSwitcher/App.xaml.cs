@@ -92,9 +92,18 @@ public partial class App : Application
             _tray.Notify("Win+数字 槽位钩子安装失败，槽位功能不可用。");
     }
 
-    /// <summary>创建一个新的呼出窗口实例（激活失败统一用托盘气泡提示）。</summary>
-    private LauncherWindow CreateLauncher() =>
-        new(_aliases!, _slots!, _fileAliases!, msg => _tray?.Notify(msg));
+    /// <summary>
+    /// 创建一个新的呼出窗口实例（激活失败统一用托盘气泡提示）。
+    /// 在预备阶段就 EnsureHandle 预热原生句柄，把建 HWND / SourceInitialized 挪出热键路径；
+    /// 窗口保持隐藏不 Show，内容（窗口枚举、清空输入、居中、渲染）仍在 Popup 时按当下实况刷新，
+    /// 不会因预热而显示过期内容（审查 #4）。
+    /// </summary>
+    private LauncherWindow CreateLauncher()
+    {
+        var win = new LauncherWindow(_aliases!, _slots!, _fileAliases!, msg => _tray?.Notify(msg));
+        new System.Windows.Interop.WindowInteropHelper(win).EnsureHandle();
+        return win;
+    }
 
     private void ShowLauncher()
     {

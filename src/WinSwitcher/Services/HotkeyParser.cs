@@ -20,47 +20,6 @@ public static class HotkeyParser
     }
 
     /// <summary>
-    /// 从配置字符串解析；失败返回 null。
-    /// key 字段优先按 VK code 数字解析（ToConfig 现在的格式，无损往返），
-    /// 再回退按 Key 枚举名解析（兼容旧配置）。
-    /// </summary>
-    public static (uint mods, uint vk)? TryParse(string modifiers, string key)
-    {
-        uint mods = 0;
-        foreach (var part in (modifiers ?? "").Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            mods |= part.ToLowerInvariant() switch
-            {
-                "ctrl" or "control" => NativeMethods.MOD_CONTROL,
-                "alt" => NativeMethods.MOD_ALT,
-                "shift" => NativeMethods.MOD_SHIFT,
-                "win" => NativeMethods.MOD_WIN,
-                _ => 0
-            };
-        }
-
-        if (mods == 0) return null;
-
-        uint vk = 0;
-        if (!string.IsNullOrWhiteSpace(key))
-        {
-            // 优先：VK code 数字（无损）
-            if (int.TryParse(key, NumberStyles.Integer, CultureInfo.InvariantCulture, out int code)
-                && code > 0 && code <= 0xFF)
-            {
-                vk = (uint)code;
-            }
-            // 回退：WPF Key 枚举名（兼容旧配置，如 "I"、"F1"、"Back"）
-            else if (Enum.TryParse<Key>(key, ignoreCase: true, out var parsed))
-            {
-                vk = (uint)KeyInterop.VirtualKeyFromKey(parsed);
-            }
-        }
-        if (vk == 0) return null;
-        return (mods, vk);
-    }
-
-    /// <summary>
     /// 解析旧版配置（无 VkCode 字段时的 Key 字符串）。
     /// 旧版 ToConfig 存的是 VirtualKeyToName：单个字母/数字存字符本身（如 "I"、"1"），
     /// 功能键存 "F1".."F12" 及少量友好名。这里优先按单字符解析，绝不能把 "1"

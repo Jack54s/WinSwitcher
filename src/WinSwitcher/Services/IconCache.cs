@@ -24,6 +24,10 @@ public static class IconCache
     private sealed record FileEntry(ImageSource? Icon, long CachedAt);
 
     private static readonly ConcurrentDictionary<int, Entry> Cache = new();
+    // UWP 宿主（ApplicationFrameHost.exe）可同时承载多个不同应用，按宿主 PID 缓存会让多个应用串图串名：
+    // 这类窗口改按顶层 HWND 独立缓存，HostPids 标记宿主 PID（审查 #3）。
+    private static readonly ConcurrentDictionary<nint, Entry> HwndCache = new();
+    private static readonly ConcurrentDictionary<int, byte> HostPids = new();
     private static readonly ConcurrentDictionary<string, FileEntry> FileCache = new(StringComparer.OrdinalIgnoreCase);
     private const long TtlTicks = TimeSpan.TicksPerMinute;       // 成功图标缓存 1 分钟
     private const long FailTtlTicks = TimeSpan.TicksPerSecond * 10; // 失败结果只缓存 10 秒，避免永久缓存一次失败（审查 #低）
@@ -50,9 +54,18 @@ public static class IconCache
     public static (string name, ImageSource? icon) Get(int pid, nint hWnd = 0)
     {
         long now = DateTime.UtcNow.Ticks;
-        // 先用传入 pid 查（UWP 宿主 pid 也命中），避免每次都遍历子窗口
-        if (Cache.TryGetValue(pid, out var cached) && now - cached.CachedAt < TtlTicks)
+        bool isHost = HostPids.ContainsKey(pid);
+
+        // 已识别为 UWP 宿主：按顶层 HWND 独立查缓存，绝不用宿主 pid 命中（否则多个 UWP 应用串图串名）
+        if (isHost)
+        {
+            if (hWnd != 0 && HwndCache.TryGetValue(hWnd, out var hwndCached) && now - hwndCached.CachedAt < TtlTicks)
+                return (hwndCached.Name, hwndCached.Icon);
+        }
+        else if (Cache.TryGetValue(pid, out var cached) && now - cached.CachedAt < TtlTicks)
+        {
             return (cached.Name, cached.Icon);
+        }
 
         string name = string.Empty;
         ImageSource? icon = null;
@@ -72,10 +85,14 @@ public static class IconCache
             // 系统进程 / 权限不足 / 进程已退出
         }
 
+        bool appFrameHost = IsAppFrameHost(path);
+        if (appFrameHost)
+            HostPids[pid] = 0; // 标记宿主，后续该 pid 均按 HWND 区分缓存
+
         // UWP 应用（如「设置」）的顶层窗口属于 ApplicationFrameHost.exe，
         // 图标是框架通用图标；真实应用图标在 Windows.UI.Core.CoreWindow 子窗口的进程里
         // （如 SystemSettings.exe → 齿轮）。改从那个进程取路径与图标。
-        if (hWnd != 0 && IsAppFrameHost(path))
+        if (hWnd != 0 && appFrameHost)
         {
             int realPid = FindCoreWindowPid(hWnd);
             if (realPid > 0 && realPid != pid)
@@ -103,10 +120,17 @@ public static class IconCache
             icon = GetWindowIcon(hWnd);
 
         var entry = new Entry(name, icon, now);
-        Cache[pid] = entry;
-        // 同时按真实进程 pid 缓存，便于其它同宿主窗口复用
-        if (iconPid != pid)
-            Cache[iconPid] = entry;
+        if (appFrameHost)
+        {
+            // 宿主：只按顶层 HWND 缓存该具体应用；不写 Cache[pid]，也不写共享的其它键
+            if (hWnd != 0)
+                HwndCache[hWnd] = entry;
+        }
+        else
+        {
+            Cache[pid] = entry;
+        }
+        // 注意：真实应用 pid（iconPid）也不再统一写 Cache，避免同一宿主下不同应用互相覆盖
         return (entry.Name, entry.Icon);
     }
 

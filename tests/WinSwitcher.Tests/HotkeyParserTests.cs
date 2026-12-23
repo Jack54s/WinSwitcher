@@ -27,14 +27,6 @@ public sealed class HotkeyParserTests
         Assert.Equal(expectedVk, parsed.Value.vk);
     }
 
-    [Fact]
-    public void TryParse_NewNumericFormat_UsesVkCode()
-    {
-        var parsed = HotkeyParser.TryParse("alt", "73"); // 0x49 = 'I'
-        Assert.NotNull(parsed);
-        Assert.Equal(0x49u, parsed!.Value.vk);
-    }
-
     [Theory]
     [InlineData(0x31, "1")]
     [InlineData(0x39, "9")]
