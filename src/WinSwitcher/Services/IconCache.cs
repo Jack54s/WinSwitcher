@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Xml.Linq;
 using WinSwitcher.Native;
 
 namespace WinSwitcher.Services;
@@ -113,7 +114,9 @@ public static class IconCache
         }
 
         if (!string.IsNullOrEmpty(path))
-            icon = Extract(path);
+            // UWP/MSIX 应用优先取包内 AppxManifest 的 Square44x44Logo（任务栏/任务管理器同源）；
+            // 这类 exe 往往没有内嵌图标资源（如 DevToys.exe），ExtractAssociatedIcon 拿不到正确图标。
+            icon = TryGetPackagedAppIcon(path) ?? Extract(path);
 
         // 提权进程连路径都拿不到时，从窗口 WM_GETICON 直接要图标（不需要进程权限）
         if (icon is null && hWnd != 0)
@@ -312,6 +315,76 @@ public static class IconCache
             icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
         bmp.Freeze();
         return bmp;
+    }
+
+    /// <summary>
+    /// 从 MSIX / UWP 应用包内的 AppxManifest.xml 读取 uap:VisualElements 的 Square44x44Logo，
+    /// 按候选列表的显示尺寸（约 22px）挑选最合适的 targetsize/scale 变体 PNG 加载。
+    /// 这正是任务栏与任务管理器显示 UWP 应用图标的同源来源——多数 UWP 的 exe 没有内嵌图标资源
+    /// （如 DevToys.exe 的 RT_ICON/RT_GROUP_ICON 为空），ExtractAssociatedIcon 只能拿到通用图标。
+    /// 非打包应用（无 AppxManifest.xml）直接返回 null，由调用方回退到 Extract。
+    /// </summary>
+    private static ImageSource? TryGetPackagedAppIcon(string exePath)
+    {
+        try
+        {
+            string? dir = Path.GetDirectoryName(exePath);
+            if (string.IsNullOrEmpty(dir)) return null;
+
+            // AppxManifest.xml 通常就在 exe 所在目录（包根），最多向上找两层兼容 exe 在子目录的包
+            string? manifest = null;
+            for (int i = 0; i < 3 && dir is not null; i++)
+            {
+                var candidate = Path.Combine(dir, "AppxManifest.xml");
+                if (File.Exists(candidate)) { manifest = candidate; break; }
+                dir = Path.GetDirectoryName(dir);
+            }
+            if (manifest is null) return null;
+
+            var doc = XDocument.Load(manifest);
+            // 用 LocalName 匹配，避免硬编码 uap 命名空间版本（windows10 / windows10.0.19041 等）
+            var logoAttr = doc.Descendants()
+                .FirstOrDefault(e => e.Name.LocalName == "VisualElements" && e.Attribute("Square44x44Logo") is not null)
+                ?.Attribute("Square44x44Logo")?.Value;
+            if (string.IsNullOrWhiteSpace(logoAttr)) return null;
+
+            string manifestDir = Path.GetDirectoryName(manifest)!;
+            string logoFull = Path.Combine(manifestDir, logoAttr.Replace('/', Path.DirectorySeparatorChar));
+            string? logoDir = Path.GetDirectoryName(logoFull);
+            string baseName = Path.GetFileNameWithoutExtension(logoFull);
+            if (logoDir is null || string.IsNullOrEmpty(baseName)) return null;
+
+            // 22px 显示：优先 32（高分屏清晰），其次 48/24/16，再回退 scale 变体与原始路径；
+            // altform-unplated 与任务栏一致（无底盘方块），若不存在则用普通 targetsize
+            string[] variants =
+            {
+                baseName + ".altform-unplated_targetsize-32.png",
+                baseName + ".targetsize-32.png",
+                baseName + ".altform-unplated_targetsize-48.png",
+                baseName + ".targetsize-48.png",
+                baseName + ".altform-unplated_targetsize-24.png",
+                baseName + ".targetsize-24.png",
+                baseName + ".altform-unplated_targetsize-16.png",
+                baseName + ".targetsize-16.png",
+                baseName + ".scale-200.png",
+                baseName + ".scale-100.png",
+            };
+            // 变体名必须拼上 logo 所在目录（不能用裸文件名，否则会按当前工作目录解析而全部落空）
+            var candidates = variants.Select(v => Path.Combine(logoDir, v)).Append(logoFull);
+            foreach (var file in candidates)
+            {
+                if (!File.Exists(file)) continue;
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad; // 立即解码入内存，避免锁定包内文件
+                bmp.UriSource = new Uri(file, UriKind.Absolute);
+                bmp.EndInit();
+                bmp.Freeze(); // 冻结后跨线程安全，与 Extract 一致
+                return bmp;
+            }
+            return null;
+        }
+        catch { return null; }
     }
 
     private static ImageSource? Extract(string path)
