@@ -81,12 +81,13 @@ public partial class App : Application
         // 预创建一个干净备用窗口，保证首次呼出也是毫秒级
         _standbyLauncher = CreateLauncher();
 
-        // Win+0..9 槽位拦截：回调投递到主线程后执行激活（组合拳）
-        _slotHook = new LowLevelKeyboardHook(_slots, hwnd =>
+        // Win+0..9 槽位拦截：回调只做轻量存活判定，主线程激活前做完整校验（含启动时间）并激活
+        _slotHook = new LowLevelKeyboardHook(_slots, slot =>
         {
-            var (ok, detail) = WindowActivator.Activate(hwnd);
-            if (!ok)
-                _tray.Notify($"激活窗口失败（{detail}）。目标可能已关闭或需要管理员权限。");
+            if (!_slots.IsSlotBindingValid(slot)) return; // 失效则清除并放行系统默认
+            nint hwnd = _slots.Get(slot)!.Handle;
+            WindowActivator.ActivateWithRecheck(hwnd, detail =>
+                _tray.Notify($"激活窗口失败（{detail}）。目标可能已关闭或需要管理员权限。"));
         });
         if (!_slotHook.Install())
             _tray.Notify("Win+数字 槽位钩子安装失败，槽位功能不可用。");

@@ -59,6 +59,9 @@ public sealed class FileAliasStore
         && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
         && !string.IsNullOrWhiteSpace(uri.Host);
 
+    /// <summary>配置条数（O(1)，避免仅为取数量而全量排序，审查 #15）。</summary>
+    public int Count => _aliases.Count;
+
     /// <summary>所有映射的快照，按别名排序。</summary>
     public IReadOnlyList<KeyValuePair<string, FileAliasEntry>> GetAll() =>
         _aliases.OrderBy(kv => kv.Key, StringComparer.Ordinal).ToList();

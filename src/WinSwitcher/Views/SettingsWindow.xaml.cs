@@ -149,12 +149,8 @@ public partial class SettingsWindow : Window
 
     private void SaveButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_newMods == _currentMods && _newVk == _currentVk)
-        {
-            Close();
-            return;
-        }
-
+        // 一律尝试注册（TryChangeHotkey 幂等）：启动时若注册失败被占用，
+        // 即使键值未变，点保存也有机会重试成功，不能因为"相同"直接关窗（审查 #10）。
         // 尝试注册；失败时 App 内部恢复旧键，这里提示用户
         if (!_tryRegister(_newMods, _newVk))
         {

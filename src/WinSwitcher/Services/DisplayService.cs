@@ -20,7 +20,13 @@ public static class DisplayService
         IntPtr monitor = NativeMethods.MonitorFromPoint(cursor, NativeMethods.MONITOR_DEFAULTTONEAREST);
 
         var info = new NativeMethods.MONITORINFO { cbSize = (uint)Marshal.SizeOf<NativeMethods.MONITORINFO>() };
-        NativeMethods.GetMonitorInfo(monitor, ref info);
+        if (!NativeMethods.GetMonitorInfo(monitor, ref info))
+        {
+            // 查询失败时回退主显示器工作区，避免 info 全 0 让窗口飞到屏幕外（审查 #11）
+            monitor = NativeMethods.MonitorFromPoint(default, NativeMethods.MONITOR_DEFAULTTOPRIMARY);
+            if (!NativeMethods.GetMonitorInfo(monitor, ref info))
+                return; // 连主显示器都查不到则放弃本次定位，保持窗口原位
+        }
 
         int cx = (info.rcWork.Left + info.rcWork.Right) / 2;
         int cy = (info.rcWork.Top + info.rcWork.Bottom) / 2;

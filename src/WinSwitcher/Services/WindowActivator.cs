@@ -1,3 +1,4 @@
+using System.Windows.Threading;
 using WinSwitcher.Native;
 
 namespace WinSwitcher.Services;
@@ -72,6 +73,38 @@ public static class WindowActivator
     }
 
     /// <summary>
+    /// 激活并在判定失败时延时 ~50ms 复核一次前台窗口，避免跨进程异步置前导致的误报（审查 #5）。
+    /// 三步紧接着读 GetForegroundWindow 可能仍是旧前台，但稍后系统已把目标置前；
+    /// 只有复核后前台仍非目标时才回调 onFailed。用 DispatcherTimer 不阻塞 UI 线程。
+    /// </summary>
+    public static void ActivateWithRecheck(nint hwnd, Action<string> onFailed, int recheckMs = 50)
+    {
+        var (ok, detail) = Activate(hwnd);
+        if (ok) return;
+
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(recheckMs) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (NativeMethods.GetForegroundWindow() != hwnd)
+                onFailed(detail);
+        };
+        timer.Start();
+    }
+
+    /// <summary>
+    /// 钩子回调专用的轻量判定（审查 #2）：仅 IsWindow + GetWindowThreadProcessId 比对 PID，
+    /// 纯 user32 微秒级，不查进程启动时间、不写任何状态。
+    /// </summary>
+    public static bool IsWindowAndPidMatch(Models.Binding binding)
+    {
+        if (!NativeMethods.IsWindow(binding.Handle))
+            return false;
+        NativeMethods.GetWindowThreadProcessId(binding.Handle, out uint pid);
+        return pid == binding.Pid;
+    }
+
+    /// <summary>
     /// 校验绑定是否仍指向有效窗口（HWND + PID + 进程启动时间）。
     /// 不比较标题——标题会随标签页/目录/编辑状态频繁变化，比较它会导致绑定误失效。
     /// 进程启动时间防止 HWND/PID 被系统复用后误激活：HWND 和 PID 都可能被回收重用，
@@ -79,18 +112,14 @@ public static class WindowActivator
     /// </summary>
     public static bool IsBindingValid(Models.Binding binding)
     {
-        if (!NativeMethods.IsWindow(binding.Handle))
-            return false;
-
-        NativeMethods.GetWindowThreadProcessId(binding.Handle, out uint pid);
-        if (pid != binding.Pid)
+        if (!IsWindowAndPidMatch(binding))
             return false;
 
         // 绑定时若拿不到启动时间（0），退化为仅 HWND+PID 校验，避免误伤
         if (binding.ProcessStartTicks == 0)
             return true;
 
-        long current = ProcessIdentity.GetStartTicks((int)pid);
+        long current = ProcessIdentity.GetStartTicks(binding.Pid);
         // 进程刚结束/短暂查询失败返回 0 时，不据此判失效（窗口已关会先被 IsWindow 挡掉）
         return current == 0 || current == binding.ProcessStartTicks;
     }

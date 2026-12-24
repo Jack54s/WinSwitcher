@@ -49,6 +49,13 @@ internal static class NativeMethods
         public uint dwFlags;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct FILETIME
+    {
+        public uint dwLowDateTime;
+        public uint dwHighDateTime;
+    }
+
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     public struct SHFILEINFO
     {
@@ -112,9 +119,6 @@ internal static class NativeMethods
     public static extern bool BringWindowToTop(IntPtr hWnd);
 
     [DllImport("user32.dll")]
-    public static extern IntPtr SetActiveWindow(IntPtr hWnd);
-
-    [DllImport("user32.dll")]
     public static extern IntPtr SetFocus(IntPtr hWnd);
 
     [DllImport("user32.dll", CharSet = CharSet.Auto)]
@@ -140,9 +144,6 @@ internal static class NativeMethods
 
     [DllImport("kernel32.dll")]
     public static extern uint GetCurrentThreadId();
-
-    [DllImport("user32.dll")]
-    public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 
     // ---------------- 全局热键 ----------------
     [DllImport("user32.dll", SetLastError = true)]
@@ -173,8 +174,6 @@ internal static class NativeMethods
     // 键盘消息
     public const int WM_KEYUP = 0x0101;
     public const int WM_SYSKEYUP = 0x0105;
-    public const int VK_LWIN_UP = 0x5B;
-    public const int VK_RWIN_UP = 0x5C;
 
     // ---------------- 显示器 / 坐标 ----------------
     [DllImport("user32.dll")]
@@ -202,14 +201,11 @@ internal static class NativeMethods
     public const int VK_MENU = 0x12;
     public const int VK_CONTROL = 0x11;
     public const int VK_SHIFT = 0x10;
-    public const uint KEYEVENTF_KEYUP = 0x0002;
 
     public const int SW_RESTORE = 9;
     public const int SW_SHOW = 5;
 
-    public const int GWL_STYLE = -16;
     public const int GWL_EXSTYLE = -20;
-    public const int WS_SYSMENU = 0x00080000;
 
     // 让窗口退出任务栏 / Alt+Tab 切换序列（PowerToys/ShareX 采用的可靠做法）
     public const int WS_EX_TOOLWINDOW = 0x00000080;
@@ -218,6 +214,7 @@ internal static class NativeMethods
     public const uint GW_OWNER = 4;
     public const int DWMWA_CLOAKED = 14;
     public const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
+    public const uint MONITOR_DEFAULTTOPRIMARY = 0x00000001;
 
     // SetWindowPos flags：只改位置，不改尺寸、不改 Z 序、不激活
     public const uint SWP_NOSIZE = 0x0001;
@@ -258,12 +255,16 @@ internal static class NativeMethods
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern bool QueryFullProcessImageName(IntPtr hProcess, uint dwFlags, StringBuilder lpExeName, ref uint lpdwSize);
 
+    // 取进程创建时间：只需句柄 + 一次内核查询，比 Process.GetProcessById 枚举全系统进程快照轻得多（审查 #1）
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool GetProcessTimes(IntPtr hProcess, out FILETIME lpCreationTime,
+        out FILETIME lpExitTime, out FILETIME lpKernelTime, out FILETIME lpUserTime);
+
     // Shell 图标：SHGetFileInfo 取标准文件夹图标 / 文件关联图标
     public const uint SHGFI_ICON = 0x00000100;
     public const uint SHGFI_SMALLICON = 0x00000001;
     public const uint SHGFI_USEFILEATTRIBUTES = 0x00000010;
     public const uint FILE_ATTRIBUTE_DIRECTORY = 0x00000010;
-    public const uint FILE_ATTRIBUTE_NORMAL = 0x00000080;
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SHGetFileInfo(string pszPath, uint dwFileAttributes,

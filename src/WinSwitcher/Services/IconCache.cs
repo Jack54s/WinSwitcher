@@ -16,8 +16,8 @@ namespace WinSwitcher.Services;
 /// <summary>
 /// 按 PID 缓存进程名与图标。候选列表每次呼出都重新枚举窗口，若对每个窗口都
 /// Process.GetProcessById + 提取图标会明显卡顿（审查 #13）。缓存命中时零进程查询。
-/// 用短 TTL 而非每次查启动时间检测复用——否则缓存失去意义；进程复用在短窗口内极罕见，
-/// 且真正的绑定失效由 IsBindingValid 的启动时间校验独立兜底。
+/// 缓存命中时零进程枚举/图标提取，仅一次轻量 OpenProcess+GetProcessTimes 校验 PID 复用；
+/// 短 TTL 负责过期刷新，真正的绑定失效由 IsBindingValid 的启动时间校验独立兜底。
 /// </summary>
 public static class IconCache
 {
@@ -245,17 +245,6 @@ public static class IconCache
     {
         try { return proc.MainModule?.FileName; }
         catch { return null; }
-    }
-
-    /// <summary>仅取图标（保留旧调用兼容）。</summary>
-    public static ImageSource? GetIcon(int pid) => Get(pid).icon;
-
-    /// <summary>按路径取文件/文件夹图标（@ 文件别名候选用），按路径缓存。</summary>
-    public static ImageSource? GetFileIcon(string path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-            return null;
-        return GetOrExtract(path, p => Directory.Exists(p) ? GetFolderIcon() : Extract(p));
     }
 
     /// <summary>按结构化目标取图标：文件夹用系统文件夹图标，网址用默认浏览器图标，文件用关联图标。</summary>

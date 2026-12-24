@@ -8,9 +8,10 @@ namespace WinSwitcher.Services;
 /// <summary>
 /// 全局低级键盘钩子：拦截 Win+0…Win+9，按槽位绑定决定吞掉/放行。
 ///
-/// 纪律（Phase 0 实测 + 架构 6.1）：
-/// - 回调只做极快判定：识别 Win+数字 → 查 SlotStore → 判窗口有效性 → 决定吞掉或放行。
-/// - 绝不在回调里激活窗口；判定为"已绑定"时投递到主线程执行 WindowActivator。
+/// 纪律（Phase 0 实测 + 架构 6.1 + 审查 #2）：
+/// - 回调只做极快判定：识别 Win+数字 → 查槽位标志 → 纯 user32 存活比对 → 决定吞掉或放行。
+/// - 绝不在回调里激活窗口、查进程启动时间或枚举进程；判定为"已绑定"时只把槽位号投递到主线程，
+///   完整校验（含启动时间）与激活由主线程执行，避免钩子超时被系统静默摘钩。
 /// - 不做文件 IO、不枚举窗口。
 ///
 /// 吞键完整性（审查 #3）：吞掉数字 keydown 后，必须同时吞掉配套的数字 keyup，
@@ -20,19 +21,17 @@ namespace WinSwitcher.Services;
 public sealed class LowLevelKeyboardHook : IDisposable
 {
     private readonly SlotStore _slots;
-    private readonly Action<nint> _activateOnUiThread; // 主线程执行激活
+    private readonly Action<int> _activateSlotOnUiThread; // 主线程执行完整校验并激活（入参为槽位号）
     private IntPtr _hookHandle = IntPtr.Zero;
     private NativeMethods.HookProc? _hookProc; // 保持引用，防止被 GC 回收
 
-    // 已吞掉、等待配套 keyup 的数字 vk 集合；用集合支持快速连续按两个不同数字时各自吞掉 keyup
-    private readonly HashSet<int> _swallowedDigitVks = new();
-    // 刚吞过组合：接下来的那一次 Win keyup 需要吞掉，防止弹开始菜单
-    private bool _suppressNextWinKeyUp;
+    // 吞键状态机（纯逻辑，独立可测）：含自动重复去重、配套 keyup 与 Win keyup 吞掉
+    private readonly SwallowState _swallow = new();
 
-    public LowLevelKeyboardHook(SlotStore slots, Action<nint> activateOnUiThread)
+    public LowLevelKeyboardHook(SlotStore slots, Action<int> activateSlotOnUiThread)
     {
         _slots = slots;
-        _activateOnUiThread = activateOnUiThread;
+        _activateSlotOnUiThread = activateSlotOnUiThread;
     }
 
     /// <summary>安装全局钩子。返回是否成功。</summary>
@@ -58,8 +57,7 @@ public sealed class LowLevelKeyboardHook : IDisposable
         _hookHandle = IntPtr.Zero;
         _hookProc = null;
         // 暂停/恢复时清零吞键状态，避免恢复后误吞一次无关按键（审查 #低）
-        _swallowedDigitVks.Clear();
-        _suppressNextWinKeyUp = false;
+        _swallow.Reset();
     }
 
     /// <summary>钩子回调：必须在微秒级返回。</summary>
@@ -88,8 +86,11 @@ public sealed class LowLevelKeyboardHook : IDisposable
     /// <summary>返回 true 表示吞掉按键。</summary>
     private bool HandleKeyDown(int vk)
     {
-        // ① 配套吞掉我们已拦截数字键的 keyup（此处先记住，keyup 时再处理）
-        // ② 纯 Win+数字 判定
+        // 自动重复：按住 Win+数字 时系统以 ~30Hz 反复投递 keydown，
+        // 已吞过的数字只吞掉、不再重复投递激活，避免前台闪烁（审查 #4）
+        if (_swallow.IsSwallowedDigit(vk))
+            return true;
+
         if (vk < 0x30 || vk > 0x39)      // 主键盘区 0-9
             return false;
         if (!IsWinDown() || HasOtherModifiers())
@@ -101,38 +102,23 @@ public sealed class LowLevelKeyboardHook : IDisposable
         if (!_slots.HasBinding(slot))
             return false;
 
-        // 校验窗口仍有效；失效则由 SlotStore 清除并放行
-        if (!_slots.IsSlotBindingValid(slot))
+        // 回调内只做纯 user32 的 IsWindow + PID 比对（微秒级）；
+        // 启动时间校验与失效清除一律放到主线程激活前（审查 #2）
+        if (!_slots.IsSlotBindingAlive(slot))
             return false;
 
-        nint target = _slots.Get(slot)!.Handle;
-
-        // 投递到主线程激活，绝不在回调里做
+        // 投递槽位号到主线程，由主线程做完整校验并激活，绝不在回调里做重活
         Application.Current?.Dispatcher.BeginInvoke(
-            new Action(() => _activateOnUiThread(target)));
+            new Action(() => _activateSlotOnUiThread(slot)));
 
         // 记录吞键状态：数字 keyup 与随后一次 Win keyup 都要吞掉
-        _swallowedDigitVks.Add(vk);
-        _suppressNextWinKeyUp = true;
+        _swallow.MarkDigitSwallowed(vk);
         return true;
     }
 
     /// <summary>返回 true 表示吞掉按键。</summary>
-    private bool HandleKeyUp(int vk)
-    {
-        // ① 配套吞掉数字 keyup（每个数字只吞一次）
-        if (_swallowedDigitVks.Remove(vk))
-            return true;
-
-        // ② 吞掉随后的那一次 Win keyup，防止系统因组合不完整而弹开始菜单
-        if (_suppressNextWinKeyUp && (vk == NativeMethods.VK_LWIN_UP || vk == NativeMethods.VK_RWIN_UP))
-        {
-            _suppressNextWinKeyUp = false;
-            return true;
-        }
-
-        return false;
-    }
+    private bool HandleKeyUp(int vk) =>
+        _swallow.ShouldSuppressKeyUp(vk, NativeMethods.VK_LWIN, NativeMethods.VK_RWIN);
 
     // 用 GetAsyncKeyState 读实时按键状态（比 GetKeyState 在钩子里更可靠）
     private static bool IsWinDown() => IsAsyncDown(NativeMethods.VK_LWIN) || IsAsyncDown(NativeMethods.VK_RWIN);

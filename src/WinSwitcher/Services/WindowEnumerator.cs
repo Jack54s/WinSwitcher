@@ -1,5 +1,3 @@
-using System.Diagnostics;
-using System.Runtime.InteropServices;
 using System.Text;
 using WinSwitcher.Models;
 using WinSwitcher.Native;
@@ -11,9 +9,6 @@ namespace WinSwitcher.Services;
 /// </summary>
 public static class WindowEnumerator
 {
-    [DllImport("user32.dll")]
-    private static extern bool GetWindowRect(IntPtr hWnd, ref NativeMethods.RECT lpRect);
-
     // 桌面窗口类：explorer.exe 承载桌面图标的窗口，不是可切换的应用窗口。
     // 用类名而非标题过滤，避免误伤标题恰好叫 "Program Manager" 的普通窗口（多语言系统标题也不固定）。
     private static readonly HashSet<string> ExcludedClasses = new(StringComparer.OrdinalIgnoreCase)
@@ -86,13 +81,7 @@ public static class WindowEnumerator
             // 传入 hWnd 供提权进程（如任务管理器）读不到路径时从窗口取图标兜底
             var (processName, icon) = IconCache.Get((int)pid, hWnd);
 
-            // 用窗口矩形中心判断所属显示器
-            var r = new NativeMethods.RECT();
-            GetWindowRect(hWnd, ref r);
-            var center = new NativeMethods.POINT { X = (r.Left + r.Right) / 2, Y = (r.Top + r.Bottom) / 2 };
-            nint monitor = NativeMethods.MonitorFromPoint(center, NativeMethods.MONITOR_DEFAULTTONEAREST);
-
-            result.Add(new WindowInfo(hWnd, (int)pid, title, processName, monitor, icon));
+            result.Add(new WindowInfo(hWnd, (int)pid, title, processName, icon));
             return true;
         }, IntPtr.Zero);
 

@@ -62,7 +62,7 @@
 
             <ListBox x:Name="CandidateList" Grid.Row="2" Background="Transparent" BorderThickness="0"
                      Foreground="White" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                     SelectionMode="Single" ItemsSource="{Binding}"
+                     SelectionMode="Single"
                      PreviewMouseDown="CandidateList_PreviewMouseDown"
                      MouseDoubleClick="CandidateList_MouseDoubleClick">
                 <ListBox.ItemContainerStyle>

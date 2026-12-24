@@ -8,6 +8,7 @@ using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 using Brush = System.Windows.Media.Brush;
 using Color = System.Windows.Media.Color;
 using Binding = WinSwitcher.Models.Binding;
+using InputMode = WinSwitcher.Services.LauncherInputRules.Mode;
 using WinSwitcher.Models;
 using WinSwitcher.Native;
 using WinSwitcher.Services;
@@ -41,15 +42,6 @@ public partial class LauncherWindow : Window
     private static readonly Brush GreenBrush = new SolidColorBrush(Color.FromRgb(0x81, 0xC7, 0x84));
     private static readonly Brush PurpleBrush = new SolidColorBrush(Color.FromRgb(0xBA, 0x9C, 0xF7));
 
-    private enum InputMode
-    {
-        Switch,          // 无前缀：搜索并切换窗口
-        SetAlias,        // &别名：数字选窗 → 回车绑定
-        BindHotkeySlot,  // *N：等待输入槽位数字
-        BindHotkeyPick,  // *N + 空格：选窗口 → 回车绑定槽位
-        OpenFile,        // @别名：候选列表显示已配置文件别名 → 回车打开
-    }
-
     private readonly AliasStore _aliases;
     private readonly SlotStore _slots;
     private readonly FileAliasStore _fileAliases;
@@ -60,6 +52,7 @@ public partial class LauncherWindow : Window
     private IReadOnlyList<KeyValuePair<string, FileAliasEntry>> _filteredFiles = new List<KeyValuePair<string, FileAliasEntry>>(); // @ 模式：别名 → 目标
     private int _page;
     private InputMode _mode = InputMode.Switch;
+    private bool _suppressTextChanged; // 重置输入期间跳过 TextChanged，避免旧数据下多跑一轮过滤+渲染（审查 #14）
 
     // 绑定模式的临时状态
     private string _pendingAlias = "";
@@ -95,9 +88,9 @@ public partial class LauncherWindow : Window
     public void Popup()
     {
         ResetMode();
-        InputBox.Clear();
+        ClearInputSuppressingEvents();
         _aliases.Prune();
-        RefreshWindows(); // 重新枚举窗口并按空输入渲染第 1 页
+        RefreshWindows(); // 重新枚举窗口并按空输入渲染第 1 页（只过滤一次）
 
         // 关键：先确保句柄就绪并按物理像素居中，再 Show()。
         // 若先 Show() 再定位，窗口会先在默认位置闪现一帧、再跳到屏幕正中（新窗口每次重建时必现）。
@@ -145,66 +138,40 @@ public partial class LauncherWindow : Window
         HintText.Foreground = brush;
     }
 
-    /// <summary>根据首字符/槽位格式更新当前模式。</summary>
+    /// <summary>根据首字符/槽位格式更新当前模式（判定逻辑抽至 LauncherInputRules，审查 #19）。</summary>
     private void UpdateModeFromText()
     {
         string text = InputBox.Text;
+        InputMode mode = LauncherInputRules.ResolveMode(text, out string pendingAlias, out int pendingSlot);
+        _pendingAlias = pendingAlias;
+        _pendingSlot = pendingSlot;
+        SetMode(mode);
 
-        if (text.Length == 0)
+        switch (mode)
         {
-            SetMode(InputMode.Switch);
-            ShowHint("输入别名或标题过滤 · 数字键选中并激活 · -/= 翻页", GrayBrush);
-            return;
-        }
-
-        // 全角前缀归一化为半角，兼容中文输入法下输入的 ＆ ＊ ＠（审查 #8）
-        char first = text[0] switch
-        {
-            '\uFF06' => '&',  // ＆
-            '\uFF0A' => '*',  // ＊
-            '\uFF20' => '@',  // ＠
-            _ => text[0]
-        };
-        if (first == '&')
-        {
-            SetMode(InputMode.SetAlias);
-            _pendingAlias = text.Substring(1);
-            UpdateAliasHint();
-            return;
-        }
-
-        if (first == '@')
-        {
-            SetMode(InputMode.OpenFile);
-            string alias = text.Substring(1);
-            int count = _fileAliases.GetAll().Count;
-            ShowHint(count == 0
-                ? "尚未配置文件别名，请从托盘「配置」中添加"
-                : (string.IsNullOrEmpty(alias)
-                    ? $"输入文件别名过滤 · 共 {count} 条 · 数字键选中即打开 · -/= 翻页"
-                    : $"文件别名「{alias}」· 数字键选中即打开 · -/= 翻页"),
-                PurpleBrush);
-            return;
-        }
-
-        if (first == '*')
-        {
-            if (text.Length >= 3 && char.IsAsciiDigit(text[1]) && text[2] == ' ')
-            {
-                _pendingSlot = text[1] - '0';
-                SetMode(InputMode.BindHotkeyPick);
+            case InputMode.SetAlias:
+                UpdateAliasHint();
+                break;
+            case InputMode.OpenFile:
+                string alias = text.Substring(1);
+                int count = _fileAliases.Count;
+                ShowHint(count == 0
+                    ? "尚未配置文件别名，请从托盘「配置」中添加"
+                    : (string.IsNullOrEmpty(alias)
+                        ? $"输入文件别名过滤 · 共 {count} 条 · 数字键选中即打开 · -/= 翻页"
+                        : $"文件别名「{alias}」· 数字键选中即打开 · -/= 翻页"),
+                    PurpleBrush);
+                break;
+            case InputMode.BindHotkeyPick:
                 ShowHint("按数字键选择窗口，回车确认绑定 Win+" + _pendingSlot, OrangeBrush);
-            }
-            else
-            {
-                SetMode(InputMode.BindHotkeySlot);
+                break;
+            case InputMode.BindHotkeySlot:
                 ShowHint("输入槽位数字 0-9，再按空格选窗口。例如 *1␣", OrangeBrush);
-            }
-            return;
+                break;
+            default:
+                ShowHint("输入别名或标题过滤 · 数字键选中并激活 · -/= 翻页", GrayBrush);
+                break;
         }
-
-        SetMode(InputMode.Switch);
-        ShowHint("输入别名或标题过滤 · 数字键选中并激活 · -/= 翻页", GrayBrush);
     }
 
     private void UpdateAliasHint()
@@ -305,8 +272,17 @@ public partial class LauncherWindow : Window
 
     // ---------- 键盘事件 ----------
 
+    /// <summary>清空输入框但不触发 TextChanged，供 Popup / 绑定确认后复位使用（审查 #14）。</summary>
+    private void ClearInputSuppressingEvents()
+    {
+        _suppressTextChanged = true;
+        try { InputBox.Clear(); }
+        finally { _suppressTextChanged = false; }
+    }
+
     private void InputBox_TextChanged(object sender, TextChangedEventArgs e)
     {
+        if (_suppressTextChanged) return;
         UpdateModeFromText();
         ApplyFilter();
     }
@@ -403,7 +379,7 @@ public partial class LauncherWindow : Window
             != ModifierKeys.None)
             return false;
 
-        int? position = ParseDigit(key);
+        int? position = LauncherInputRules.ParseDigit(key);
         if (position is null)
             return false;
 
@@ -435,18 +411,10 @@ public partial class LauncherWindow : Window
         }
     }
 
-    private static int? ParseDigit(Key key)
-    {
-        if (key >= Key.D1 && key <= Key.D9) return key - Key.D1 + 1;
-        if (key >= Key.NumPad1 && key <= Key.NumPad9) return key - Key.NumPad1 + 1;
-        if (key == Key.D0 || key == Key.NumPad0) return 10;
-        return null;
-    }
-
     /// <summary>选中指定下标；越界返回 false（调用方据此决定是否激活/绑定）。</summary>
     private bool SelectAt(int index)
     {
-        if (index >= 0 && index < CandidateList.Items.Count)
+        if (LauncherInputRules.IsInRange(index + 1, CandidateList.Items.Count))
         {
             CandidateList.SelectedIndex = index;
             CandidateList.ScrollIntoView(CandidateList.SelectedItem);
@@ -473,7 +441,7 @@ public partial class LauncherWindow : Window
         var w = item.Window!;
         _aliases.Set(_pendingAlias, new Binding(w.Handle, w.Pid, w.Title, ProcessIdentity.GetStartTicks(w.Pid)));
         ShowHint($"已绑定别名「{_pendingAlias}」→ {w.Title}", GreenBrush);
-        InputBox.Clear();
+        ClearInputSuppressingEvents();
         ResetMode();
         ApplyFilter();
     }
@@ -494,7 +462,7 @@ public partial class LauncherWindow : Window
         var w = item.Window!;
         _slots.Set(_pendingSlot, new Binding(w.Handle, w.Pid, w.Title, ProcessIdentity.GetStartTicks(w.Pid)));
         ShowHint($"已绑定 Win+{_pendingSlot} → {w.Title}", GreenBrush);
-        InputBox.Clear();
+        ClearInputSuppressingEvents();
         ResetMode();
         ApplyFilter();
     }
@@ -561,11 +529,8 @@ public partial class LauncherWindow : Window
         // 用 BeginInvoke 延迟到下一帧，给 Hide + 焦点转移留出时间，避免竞态。
         Hide();
         Dispatcher.BeginInvoke(new Action(() =>
-        {
-            var (ok, detail) = WindowActivator.Activate(handle);
-            if (!ok)
-                _notify?.Invoke($"激活窗口失败（{detail}）。目标可能已关闭或需要管理员权限。");
-        }));
+            WindowActivator.ActivateWithRecheck(handle, detail =>
+                _notify?.Invoke($"激活窗口失败（{detail}）。目标可能已关闭或需要管理员权限。"))));
     }
 
     /// <summary>@ 模式：按类型打开选中的目标。文件可带参数；文件夹/网址交给系统默认程序。</summary>

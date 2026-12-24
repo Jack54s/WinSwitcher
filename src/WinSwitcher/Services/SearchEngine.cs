@@ -15,11 +15,14 @@ public static class SearchEngine
             return source.ToList();
 
         string q = query.Trim();
+        // 入口解析一次别名目标句柄：避免逐窗口做完整绑定校验（含进程查询）与打分时的隐式删除副作用，
+        // 失效清理统一交给 AliasStore.Prune（审查 #13）
+        nint aliasHandle = aliasStore?.GetValidHandle(q) ?? 0;
         var scored = new List<(WindowInfo window, int score)>();
 
         foreach (var w in source)
         {
-            int score = Score(w, q, aliasStore);
+            int score = Score(w, q, aliasHandle);
             if (score > 0)
                 scored.Add((w, score));
         }
@@ -31,10 +34,10 @@ public static class SearchEngine
             .ToList();
     }
 
-    private static int Score(WindowInfo w, string q, AliasStore? aliasStore)
+    private static int Score(WindowInfo w, string q, nint aliasHandle)
     {
         // 别名精确命中：最高权重，强制排第一
-        if (aliasStore is not null && aliasStore.IsExactHit(q, w.Handle))
+        if (aliasHandle != 0 && w.Handle == aliasHandle)
             return 1000;
 
         string title = w.Title;

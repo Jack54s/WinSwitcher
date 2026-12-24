@@ -8,5 +8,4 @@ public sealed record WindowInfo(
     int Pid,
     string Title,
     string ProcessName,
-    nint Monitor,
     ImageSource? Icon = null);

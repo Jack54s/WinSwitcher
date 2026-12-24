@@ -34,7 +34,18 @@ public sealed class SlotStore
     public bool HasBinding(int slot) =>
         slot >= 0 && slot < SlotCount && Volatile.Read(ref _hasBinding[slot]);
 
-    /// <summary>回调或主线程校验：绑定的窗口是否仍有效。失效则清除标志并放行。</summary>
+    /// <summary>
+    /// 钩子回调专用的轻量判定：仅 IsWindow + GetWindowThreadProcessId 比对（纯 user32，微秒级），
+    /// 不查进程启动时间、不写状态（审查 #2）。完整校验与失效清除由主线程激活前调用 IsSlotBindingValid 完成。
+    /// </summary>
+    public bool IsSlotBindingAlive(int slot)
+    {
+        if (!HasBinding(slot)) return false;
+        var binding = _bindings[slot];
+        return binding is not null && WindowActivator.IsWindowAndPidMatch(binding);
+    }
+
+    /// <summary>主线程校验：绑定的窗口是否仍有效（含启动时间）。失效则清除标志并放行。</summary>
     public bool IsSlotBindingValid(int slot)
     {
         if (!HasBinding(slot)) return false;
