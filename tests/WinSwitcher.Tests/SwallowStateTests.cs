@@ -17,34 +17,29 @@ public sealed class SwallowStateTests
     }
 
     [Fact]
-    public void SwallowDigitKeyUp_ThenSuppressFollowingWinKeyUp()
+    public void DigitKeyUp_ClearsMark_AllKeyUpsPassThrough()
     {
         var s = new SwallowState();
         s.MarkDigitSwallowed(Vk1);
-        Assert.True(s.ShouldSuppressKeyUp(Vk1, VkLwin, VkRwin));     // 配套数字 keyup
-        Assert.True(s.ShouldSuppressKeyUp(VkLwin, VkLwin, VkRwin));  // 随后一次 Win keyup
-        Assert.False(s.ShouldSuppressKeyUp(VkLwin, VkLwin, VkRwin)); // 只吞一次 Win keyup
+        s.OnDigitKeyUp(Vk1);                    // 配套数字 keyup：只清去重标记，不吞
+        Assert.False(s.IsSwallowedDigit(Vk1));  // 下次再按 Win+1 可重新触发
+        s.MarkDigitSwallowed(Vk1);
+        s.OnDigitKeyUp(VkLwin);                 // Win keyup 不清数字标记、也不吞
+        s.OnDigitKeyUp(VkRwin);
+        Assert.True(s.IsSwallowedDigit(Vk1));
     }
 
     [Fact]
-    public void TwoDifferentDigits_EachKeyUpSwallowed_AndWinKeyUpOnce()
+    public void TwoDifferentDigits_EachKeyUpClearsOwnMark()
     {
         var s = new SwallowState();
         s.MarkDigitSwallowed(Vk1);
         s.MarkDigitSwallowed(Vk2);
-        Assert.True(s.ShouldSuppressKeyUp(Vk2, VkLwin, VkRwin));
-        Assert.True(s.ShouldSuppressKeyUp(Vk1, VkLwin, VkRwin));
-        Assert.True(s.ShouldSuppressKeyUp(VkRwin, VkLwin, VkRwin));
-        Assert.False(s.ShouldSuppressKeyUp(VkLwin, VkLwin, VkRwin));
-    }
-
-    [Fact]
-    public void UnrelatedKeyUp_NotSwallowed()
-    {
-        var s = new SwallowState();
-        s.MarkDigitSwallowed(Vk1);
-        Assert.False(s.ShouldSuppressKeyUp(0x41, VkLwin, VkRwin)); // 字母 A
-        Assert.True(s.ShouldSuppressKeyUp(VkLwin, VkLwin, VkRwin)); // Win keyup 仍被吞
+        s.OnDigitKeyUp(Vk2);
+        Assert.False(s.IsSwallowedDigit(Vk2));
+        Assert.True(s.IsSwallowedDigit(Vk1));
+        s.OnDigitKeyUp(Vk1);
+        Assert.False(s.IsSwallowedDigit(Vk1));
     }
 
     [Fact]
@@ -54,7 +49,6 @@ public sealed class SwallowStateTests
         s.MarkDigitSwallowed(Vk1);
         s.Reset();
         Assert.False(s.IsSwallowedDigit(Vk1));
-        Assert.False(s.ShouldSuppressKeyUp(VkLwin, VkLwin, VkRwin));
     }
 }
 

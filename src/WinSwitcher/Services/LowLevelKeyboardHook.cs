@@ -14,8 +14,9 @@ namespace WinSwitcher.Services;
 ///   完整校验（含启动时间）与激活由主线程执行，避免钩子超时被系统静默摘钩。
 /// - 不做文件 IO、不枚举窗口。
 ///
-/// 吞键完整性（审查 #3）：吞掉数字 keydown 后，必须同时吞掉配套的数字 keyup，
-/// 以及随后的那一次 Win keyup，否则系统因看不到完整组合、松开 Win 时可能弹出开始菜单。
+/// 只吞数字 keydown，数字 keyup 与 Win keyup 一律放行（Phase 0 实测）：
+/// 吞掉 Win keyup 会让系统认为 Win 仍按下，使随后 Alt+I 等全局热键失效；
+/// 仅吞数字 keydown 已足够阻止系统默认 Win+数字 行为，且松开 Win 不弹开始菜单。
 /// 同时只拦截"纯 Win+数字"，排除带 Ctrl/Shift/Alt 的组合（如 Win+Shift+数字 打开新实例）。
 /// </summary>
 public sealed class LowLevelKeyboardHook : IDisposable
@@ -25,7 +26,7 @@ public sealed class LowLevelKeyboardHook : IDisposable
     private IntPtr _hookHandle = IntPtr.Zero;
     private NativeMethods.HookProc? _hookProc; // 保持引用，防止被 GC 回收
 
-    // 吞键状态机（纯逻辑，独立可测）：含自动重复去重、配套 keyup 与 Win keyup 吞掉
+    // 吞键状态机（纯逻辑，独立可测）：仅用于按住自动重复去重
     private readonly SwallowState _swallow = new();
 
     public LowLevelKeyboardHook(SlotStore slots, Action<int> activateSlotOnUiThread)
@@ -111,14 +112,20 @@ public sealed class LowLevelKeyboardHook : IDisposable
         Application.Current?.Dispatcher.BeginInvoke(
             new Action(() => _activateSlotOnUiThread(slot)));
 
-        // 记录吞键状态：数字 keyup 与随后一次 Win keyup 都要吞掉
+        // 记录按住去重标记，供后续自动重复 keydown 直接吞掉
         _swallow.MarkDigitSwallowed(vk);
         return true;
     }
 
-    /// <summary>返回 true 表示吞掉按键。</summary>
-    private bool HandleKeyUp(int vk) =>
-        _swallow.ShouldSuppressKeyUp(vk, NativeMethods.VK_LWIN, NativeMethods.VK_RWIN);
+    /// <summary>
+    /// 数字 keyup 到达时清除按住去重标记；所有 keyup 一律放行，
+    /// 尤其不能吞 Win keyup，否则系统 Win 键状态卡住会导致 Alt+I 等热键失效。
+    /// </summary>
+    private bool HandleKeyUp(int vk)
+    {
+        _swallow.OnDigitKeyUp(vk);
+        return false;
+    }
 
     // 用 GetAsyncKeyState 读实时按键状态（比 GetKeyState 在钩子里更可靠）
     private static bool IsWinDown() => IsAsyncDown(NativeMethods.VK_LWIN) || IsAsyncDown(NativeMethods.VK_RWIN);
