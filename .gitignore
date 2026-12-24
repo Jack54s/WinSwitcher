@@ -42,5 +42,19 @@ project.fragment.lock.json
 Thumbs.db
 Desktop.ini
 
+# ============ 发布产物 ============
+publish/
+release/
+
+# ============ 绿色版本地配置与个人数据（勿提交） ============
+config/
+settings.json
+file_aliases.json
+*.bak
+portable
+
+# ============ 编辑器 ============
+.vscode/
+
 # ============ WorkBuddy AI 本地数据（非源码） ============
 .workbuddy-ai/
