@@ -81,6 +81,9 @@ public sealed class LauncherInputRulesTests
     [InlineData("*3 ", LauncherInputRules.Mode.BindHotkeyPick, "", 3)]
     [InlineData("\uFF0A5 ", LauncherInputRules.Mode.BindHotkeyPick, "", 5)]        // ＊ 全角前缀
     [InlineData("*0 ", LauncherInputRules.Mode.BindHotkeyPick, "", 0)]
+    [InlineData("**", LauncherInputRules.Mode.UnbindSlot, "", -1)]
+    [InlineData("\uFF0A\uFF0A", LauncherInputRules.Mode.UnbindSlot, "", -1)]    // ＊＊ 全角
+    [InlineData("*\uFF0A", LauncherInputRules.Mode.UnbindSlot, "", -1)]        // *＊ 混合
     public void ResolveMode_DispatchesByPrefix(
         string text, LauncherInputRules.Mode expected, string expectedAlias, int expectedSlot)
     {
@@ -99,6 +102,17 @@ public sealed class LauncherInputRulesTests
         Assert.Equal(3, LauncherInputRules.ParseDigit(Key.NumPad3));
         Assert.Equal(10, LauncherInputRules.ParseDigit(Key.NumPad0));
         Assert.Null(LauncherInputRules.ParseDigit(Key.A));
+    }
+
+    [Fact]
+    public void ParseSlotDigit_MapsZeroToNine()
+    {
+        Assert.Equal(0, LauncherInputRules.ParseSlotDigit(Key.D0));
+        Assert.Equal(1, LauncherInputRules.ParseSlotDigit(Key.D1));
+        Assert.Equal(9, LauncherInputRules.ParseSlotDigit(Key.D9));
+        Assert.Equal(0, LauncherInputRules.ParseSlotDigit(Key.NumPad0));
+        Assert.Equal(5, LauncherInputRules.ParseSlotDigit(Key.NumPad5));
+        Assert.Null(LauncherInputRules.ParseSlotDigit(Key.A));
     }
 
     [Theory]

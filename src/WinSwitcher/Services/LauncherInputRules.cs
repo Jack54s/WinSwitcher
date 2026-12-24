@@ -14,6 +14,7 @@ public static class LauncherInputRules
         SetAlias,        // &别名：数字选窗 → 回车绑定
         BindHotkeySlot,  // *N：等待输入槽位数字
         BindHotkeyPick,  // *N + 空格：选窗口 → 回车绑定槽位
+        UnbindSlot,      // **：显示已绑定槽位列表，按数字键解绑对应 Win+N
         OpenFile,        // @别名：候选列表显示已配置文件别名 → 回车打开
     }
 
@@ -47,6 +48,9 @@ public static class LauncherInputRules
             return Mode.OpenFile;
         if (first == '*')
         {
+            // "**"（含全角 ＊＊）：进入已绑定槽位列表 / 按数字键解绑模式
+            if (text.Length >= 2 && NormalizePrefix(text[1]) == '*')
+                return Mode.UnbindSlot;
             if (text.Length >= 3 && char.IsAsciiDigit(text[1]) && text[2] == ' ')
             {
                 pendingSlot = text[1] - '0';
@@ -55,6 +59,14 @@ public static class LauncherInputRules
             return Mode.BindHotkeySlot;
         }
         return Mode.Switch;
+    }
+
+    /// <summary>数字键 → 槽位号 0-9（D0/NumPad0→0，D1..D9→1..9）；非数字返回 null。</summary>
+    public static int? ParseSlotDigit(Key key)
+    {
+        if (key >= Key.D0 && key <= Key.D9) return key - Key.D0;
+        if (key >= Key.NumPad0 && key <= Key.NumPad9) return key - Key.NumPad0;
+        return null;
     }
 
     /// <summary>数字键 → 候选项序号（1-9、0 分别对应 1-9、10）；非数字返回 null。</summary>

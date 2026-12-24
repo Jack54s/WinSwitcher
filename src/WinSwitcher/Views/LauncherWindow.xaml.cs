@@ -25,6 +25,8 @@ public sealed class CandidateItem
     public WindowInfo? Window { get; set; }
     /// <summary>@ 模式：要打开的结构化目标；非 null 表示这是文件候选项。</summary>
     public FileAliasEntry? FileEntry { get; set; }
+    /// <summary>** 解绑模式：对应的槽位号（0-9）；-1 表示非解绑项。</summary>
+    public int Slot { get; set; } = -1;
 }
 
 /// <summary>
@@ -50,6 +52,7 @@ public partial class LauncherWindow : Window
     private List<WindowInfo> _all = new();
     private List<WindowInfo> _filtered = new();
     private IReadOnlyList<KeyValuePair<string, FileAliasEntry>> _filteredFiles = new List<KeyValuePair<string, FileAliasEntry>>(); // @ 模式：别名 → 目标
+    private List<(int slot, string title, ImageSource? icon)> _unbindSlots = new(); // ** 解绑模式：已绑定槽位 → 窗口标题/图标
     private int _page;
     private InputMode _mode = InputMode.Switch;
     private bool _suppressTextChanged; // 重置输入期间跳过 TextChanged，避免旧数据下多跑一轮过滤+渲染（审查 #14）
@@ -125,6 +128,7 @@ public partial class LauncherWindow : Window
         {
             InputMode.SetAlias => ("设置别名", CyanBrush),
             InputMode.BindHotkeySlot or InputMode.BindHotkeyPick => ("绑定 Win+数字", OrangeBrush),
+            InputMode.UnbindSlot => ("解绑 Win+数字", RedBrush),
             InputMode.OpenFile => ("打开文件", PurpleBrush),
             _ => ("搜索窗口", GrayBrush)
         };
@@ -168,6 +172,9 @@ public partial class LauncherWindow : Window
             case InputMode.BindHotkeySlot:
                 ShowHint("输入槽位数字 0-9，再按空格选窗口。例如 *1␣", OrangeBrush);
                 break;
+            case InputMode.UnbindSlot:
+                // 提示由 ApplyFilter → ShowUnbindHint 统一给出（需按是否为空区分）
+                break;
             default:
                 ShowHint("输入别名或标题过滤 · 数字键选中并激活 · -/= 翻页", GrayBrush);
                 break;
@@ -199,7 +206,12 @@ public partial class LauncherWindow : Window
 
     private void ApplyFilter()
     {
-        if (_mode == InputMode.OpenFile)
+        if (_mode == InputMode.UnbindSlot)
+        {
+            BuildUnbindSlots();
+            ShowUnbindHint();
+        }
+        else if (_mode == InputMode.OpenFile)
         {
             // @别名：按别名过滤已配置文件映射（精确命中优先）
             string alias = InputBox.Text.Length > 0 ? InputBox.Text.Substring(1) : "";
@@ -217,12 +229,47 @@ public partial class LauncherWindow : Window
         RenderPage();
     }
 
+    /// <summary>** 解绑模式：收集 0-9 中仍有效的绑定（顺手清理失效项），只展示已绑定槽位。</summary>
+    private void BuildUnbindSlots()
+    {
+        _unbindSlots.Clear();
+        for (int slot = 0; slot < SlotStore.SlotCount; slot++)
+        {
+            if (!_slots.IsSlotBindingValid(slot)) continue;
+            var binding = _slots.Get(slot);
+            if (binding is not null)
+                _unbindSlots.Add((slot, binding.TitleSnapshot, IconCache.Get(binding.Pid, binding.Handle).icon));
+        }
+    }
+
+    private void ShowUnbindHint()
+    {
+        ShowHint(_unbindSlots.Count == 0
+            ? "当前没有已绑定的 Win+数字 · Esc 退出"
+            : "按数字键解绑对应的 Win+N · Esc 退出", _unbindSlots.Count == 0 ? GrayBrush : RedBrush);
+    }
+
     private void RenderPage()
     {
         int start = _page * PageSize;
         var items = new List<CandidateItem>();
 
-        if (_mode == InputMode.OpenFile)
+        if (_mode == InputMode.UnbindSlot)
+        {
+            var pageSlots = _unbindSlots.Skip(start).Take(PageSize).ToList();
+            for (int i = 0; i < pageSlots.Count; i++)
+            {
+                items.Add(new CandidateItem
+                {
+                    Index = pageSlots[i].slot.ToString(),
+                    Icon = pageSlots[i].icon,
+                    Title = pageSlots[i].title,
+                    ProcessName = "Win+" + pageSlots[i].slot,
+                    Slot = pageSlots[i].slot
+                });
+            }
+        }
+        else if (_mode == InputMode.OpenFile)
         {
             var pageFiles = _filteredFiles.Skip(start).Take(PageSize).ToList();
             for (int i = 0; i < pageFiles.Count; i++)
@@ -345,6 +392,10 @@ public partial class LauncherWindow : Window
             }
             // 否则放行，让空格进入文本框，TextChanged 会切到 BindHotkeyPick
         }
+        else if (_mode == InputMode.UnbindSlot)
+        {
+            e.Handled = true; // 解绑模式不接受空格，避免 "**" 变成 "** "
+        }
         // Switch 模式空格放行（用于标题过滤）；SetAlias 模式空格进入文本框后会被别名校验判非法
     }
 
@@ -378,6 +429,16 @@ public partial class LauncherWindow : Window
         if ((Keyboard.Modifiers & (ModifierKeys.Shift | ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Windows))
             != ModifierKeys.None)
             return false;
+
+        // ** 解绑模式：数字键 0-9 直接对应槽位号（而非列表序号），消费掉防止进入输入框
+        if (_mode == InputMode.UnbindSlot)
+        {
+            int? slot = LauncherInputRules.ParseSlotDigit(key);
+            if (slot is null)
+                return false;
+            UnbindSlot(slot.Value);
+            return true;
+        }
 
         int? position = LauncherInputRules.ParseDigit(key);
         if (position is null)
@@ -465,6 +526,20 @@ public partial class LauncherWindow : Window
         ClearInputSuppressingEvents();
         ResetMode();
         ApplyFilter();
+    }
+
+    /// <summary>** 解绑模式：按槽位号解绑；有效则清除并刷新列表，未绑定则轻提示。保持 ** 模式可连续解绑。</summary>
+    private void UnbindSlot(int slot)
+    {
+        if (!_slots.HasBinding(slot))
+        {
+            ShowHint($"Win+{slot} 未绑定", GrayBrush);
+            return;
+        }
+        _slots.Clear(slot);
+        BuildUnbindSlots();
+        RenderPage();
+        ShowHint($"已解绑 Win+{slot}", GreenBrush);
     }
 
     // ---------- 翻页 / 激活 ----------
