@@ -10,8 +10,13 @@
     <AssemblyName>WinSwitcher</AssemblyName>
     <RootNamespace>WinSwitcher</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Resources\app.ico</ApplicationIcon>
     <!-- WFO0003: WPF 的 DPI 感知必须通过 manifest 声明（WinForms 分析器误报，已用 SetWindowPos 定位） -->
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Resources\app.ico" />
+  </ItemGroup>
 
 </Project>

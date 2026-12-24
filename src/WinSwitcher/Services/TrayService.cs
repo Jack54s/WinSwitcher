@@ -15,7 +15,7 @@ public sealed class TrayService : IDisposable
     private readonly NotifyIcon _icon;
     private readonly TrayMenu _menu;
     private readonly Window _anchor;        // 隐藏的 WPF 窗口，作为菜单的 PlacementTarget
-    private readonly IntPtr _iconHandle;    // GetHicon 产生的原生句柄，需在 Dispose 时释放（审查 #12）
+    private readonly Icon _appIcon;         // 从嵌入资源加载的图标，Dispose 时释放其 HICON
     private IntPtr _foregroundBeforeMenu;   // 打开右键菜单前的前台窗口，关闭后恢复（审查 #8）
 
     public event Action? ShowRequested;
@@ -62,10 +62,11 @@ public sealed class TrayService : IDisposable
         WpfContextMenuService.SetPlacementTarget(_menu, _anchor);
         WpfContextMenuService.SetPlacement(_menu, WpfPlacementMode.MousePoint);
 
+        _appIcon = LoadAppIcon();
         _icon = new NotifyIcon
         {
             Text = "WinSwitcher",
-            Icon = CreateDefaultIcon(out _iconHandle),
+            Icon = _appIcon,
             Visible = true
         };
         _icon.MouseDown += Icon_MouseDown;
@@ -104,18 +105,17 @@ public sealed class TrayService : IDisposable
         _icon.ShowBalloonTip(3000, "WinSwitcher", message, ToolTipIcon.Warning);
     }
 
-    private static Icon CreateDefaultIcon(out IntPtr hicon)
+    private static Icon LoadAppIcon()
     {
-        // 生成一个简单的 16x16 图标作为占位（正式版可替换为资源图标）
-        using var bmp = new Bitmap(16, 16);
-        using (var g = Graphics.FromImage(bmp))
+        // 从嵌入的 WPF 资源加载多尺寸 app.ico，托盘与窗口标题栏共用同一图标
+        var info = System.Windows.Application.GetResourceStream(
+            new Uri("pack://application:,,,/Resources/app.ico"));
+        if (info is null)
+            throw new InvalidOperationException("无法加载应用图标资源 app.ico");
+        using (info.Stream)
         {
-            g.Clear(Color.Transparent);
-            using var brush = new SolidBrush(Color.FromArgb(255, 79, 195, 247));
-            g.FillEllipse(brush, 2, 2, 12, 12);
+            return new Icon(info.Stream);
         }
-        hicon = bmp.GetHicon();
-        return Icon.FromHandle(hicon);
     }
 
     public void Dispose()
@@ -124,8 +124,7 @@ public sealed class TrayService : IDisposable
         _icon.Dispose();
         _menu.IsOpen = false;
         _anchor.Close();
-        // NotifyIcon 释放后再销毁原生 HICON，避免句柄被占用
-        if (_iconHandle != IntPtr.Zero)
-            NativeMethods.DestroyIcon(_iconHandle);
+        // NotifyIcon 释放后再释放图标，避免句柄被占用
+        _appIcon.Dispose();
     }
 }
