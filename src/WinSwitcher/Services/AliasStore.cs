@@ -36,17 +36,6 @@ public sealed class AliasStore
     /// <summary>设置别名（覆盖同名旧绑定）。</summary>
     public void Set(string alias, Binding binding) => _aliases[alias] = binding;
 
-    /// <summary>取仍有效的绑定；绑定失效则返回 null 并顺手清理。</summary>
-    public Binding? Get(string alias)
-    {
-        if (!_aliases.TryGetValue(alias, out var binding))
-            return null;
-        if (WindowActivator.IsBindingValid(binding))
-            return binding;
-        _aliases.Remove(alias);
-        return null;
-    }
-
     /// <summary>
     /// 解析别名对应的有效窗口句柄；不存在或绑定失效返回 0。
     /// 只读不清理（失效清理统一交给 Prune），供搜索打分开入口一次解析（审查 #13）。

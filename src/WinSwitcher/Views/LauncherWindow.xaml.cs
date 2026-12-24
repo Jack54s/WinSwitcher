@@ -563,7 +563,12 @@ public partial class LauncherWindow : Window
 
     private void NextPage()
     {
-        int total = _mode == InputMode.OpenFile ? _filteredFiles.Count : _filtered.Count;
+        int total = _mode switch
+        {
+            InputMode.UnbindSlot => _unbindSlots.Count,
+            InputMode.OpenFile => _filteredFiles.Count,
+            _ => _filtered.Count
+        };
         int maxPage = Math.Max(0, (total - 1) / PageSize);
         if (_page >= maxPage) return; // 停住，不回绕
         _page++;

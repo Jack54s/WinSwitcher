@@ -91,7 +91,9 @@ public partial class App : Application
         // Win+0..9 槽位拦截：回调只做轻量存活判定，主线程激活前做完整校验（含启动时间）并激活
         _slotHook = new LowLevelKeyboardHook(_slots, slot =>
         {
-            if (!_slots.IsSlotBindingValid(slot)) return; // 失效则清除并放行系统默认
+            // 完整校验（含启动时间）失效则清除绑定并放弃激活；
+            // 注意此时数字 keydown 已在回调层吞掉，不会再触发系统默认，属可接受的极罕见权衡
+            if (!_slots.IsSlotBindingValid(slot)) return;
             nint hwnd = _slots.Get(slot)!.Handle;
             WindowActivator.ActivateWithRecheck(hwnd, detail =>
                 _tray.Notify($"激活窗口失败（{detail}）。目标可能已关闭或需要管理员权限。"));
