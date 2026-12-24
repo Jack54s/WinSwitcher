@@ -1,6 +1,6 @@
 # WinSwitcher — 第二轮代码审查修复
 
-> 2026-12-22 · 编译零警告零错误 · 单元测试 29/29 通过
+> 2026-12-22 · 编译零警告零错误 · 单元测试 36/36 通过
 
 针对用户提交的第二轮代码审查报告逐条核实（全部属实），并按确认范围全部修复（含低优先级），另补单元测试项目 `tests/WinSwitcher.Tests`。
 
@@ -25,7 +25,7 @@
 
 - `HotkeyParser.KeyToName` 补 `D0–D9` / `NumPad0–9` 友好名（不再显示 `D1`）。
 - `Process.Start` 返回值用 `using` 释放。
-- 图标缓存加 TTL：成功 1 分钟、失败 10 秒，不再永久缓存一次失败。
+- 图标缓存加 TTL：成功 1 分钟、失败 10 秒，不再永久缓存一次失败；清理改由「窗口枚举」事件触发（`IconCache.PruneStale`），按活跃窗口集合释放失效项，不用计时器。
 - `FileAliasStore.Filter` 部分匹配按别名排序，结果稳定。
 - `LowLevelKeyboardHook` 吞键状态改用集合支持快速连续按不同数字，`Uninstall` 清零吞键与 `_suppressNextWinKeyUp`。
 
@@ -33,6 +33,7 @@
 
 项目 `tests/WinSwitcher.Tests`（xUnit，net9.0-windows）覆盖：
 - 旧格式迁移、枚举字符串化 / 兼容旧数字、单条损坏容错与备份、保存失败回滚、大小写敏感、Filter 排序、网址校验；
-- 旧数字热键配置兼容、新数字 VK 格式、友好显示名、配置往返。
+- 旧数字热键配置兼容、新数字 VK 格式、友好显示名、配置往返；
+- MSIX/UWP logo 选定规则 `SelectBestLogoFile`（限定符顺序无关、32px unplated 优先、设置包真实文件集）。
 
 运行：`dotnet test tests/WinSwitcher.Tests/WinSwitcher.Tests.csproj`

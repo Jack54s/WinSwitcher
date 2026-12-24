@@ -35,6 +35,8 @@ public static class WindowEnumerator
     public static List<WindowInfo> Enumerate(int excludePid)
     {
         var result = new List<WindowInfo>();
+        var activePids = new HashSet<int>();
+        var activeHwnds = new HashSet<nint>();
 
         NativeMethods.EnumWindows((hWnd, _) =>
         {
@@ -77,6 +79,9 @@ public static class WindowEnumerator
             if (pid == excludePid || pid == 0)
                 return true;
 
+            activePids.Add((int)pid);
+            activeHwnds.Add(hWnd);
+
             // 进程名与图标一次性从缓存取（未命中才查进程），避免每个窗口都 GetProcessById（审查 #13）；
             // 传入 hWnd 供提权进程（如任务管理器）读不到路径时从窗口取图标兜底
             var (processName, icon) = IconCache.Get((int)pid, hWnd);
@@ -91,6 +96,8 @@ public static class WindowEnumerator
             return true;
         }, IntPtr.Zero);
 
+        // 枚举完成 = 一次呼出事件：按本次活跃窗口集合清理失效/过期缓存
+        IconCache.PruneStale(activePids, activeHwnds);
         return result;
     }
 }
