@@ -7,6 +7,30 @@
         WindowStartupLocation="Manual" SizeToContent="Manual"
         PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
+        <!-- 深色细滚动条，与配置页一致，替代默认浅色滚动条 -->
+        <Style TargetType="ScrollBar">
+            <Setter Property="Background" Value="#1E1E1E"/>
+            <Setter Property="Width" Value="8"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Grid x:Name="Root">
+                            <Track x:Name="PART_Track" IsDirectionReversed="True">
+                                <Track.Thumb>
+                                    <Thumb>
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Border Background="#555555" CornerRadius="4" Margin="1,0"/>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <!-- 呼出输入框：严格单行、禁滚轮、禁虚线焦点框，字形不被裁切 -->
         <Style x:Key="LauncherInputStyle" TargetType="TextBox">
             <Setter Property="OverridesDefaultStyle" Value="True"/>

@@ -36,6 +36,13 @@ public partial class App : Application
         // 呼出窗口每次重建，不能让「最后一个窗口关闭」导致整个程序退出
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
+        // 清除从宿主终端继承的 Electron/Node 注入变量：若本程序由带这些变量的环境启动
+        // （如 IDE 集成终端），ShellExecute 打开 .md/.sql 等关联到 Electron 应用（Typora/VSCode）
+        // 的文件时，ELECTRON_RUN_AS_NODE=1 会让目标程序以 Node 模式把文件内容当脚本执行而报错退出。
+        // 清掉后由 Shell 启动的子程序获得与资源管理器双击一致的干净环境（审查 #2-文件打开）。
+        Environment.SetEnvironmentVariable("ELECTRON_RUN_AS_NODE", null);
+        Environment.SetEnvironmentVariable("NODE_OPTIONS", null);
+
         // 单实例：已有一个实例在跑则直接退出
         _singleInstance = new Mutex(true, "WinSwitcher_SingleInstance", out bool createdNew);
         if (!createdNew)

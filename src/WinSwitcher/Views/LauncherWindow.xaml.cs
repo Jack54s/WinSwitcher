@@ -548,15 +548,20 @@ public partial class LauncherWindow : Window
         {
             try
             {
-                var psi = new ProcessStartInfo
+                // 按系统默认关联打开（等同资源管理器双击）；无默认方式则弹「选择打开方式」对话框（审查 #2）
+                string? args = entry.Type == LaunchTargetType.File && !string.IsNullOrWhiteSpace(entry.Arguments)
+                    ? entry.Arguments : null;
+                var (ok, error) = ShellOpenService.Open(entry.Target, args);
+                if (!ok)
                 {
-                    FileName = entry.Target,
-                    UseShellExecute = true,
-                    Verb = "open"
-                };
-                if (entry.Type == LaunchTargetType.File && !string.IsNullOrWhiteSpace(entry.Arguments))
-                    psi.Arguments = entry.Arguments;
-                using var process = Process.Start(psi);
+                    string label = entry.Type switch
+                    {
+                        LaunchTargetType.Folder => "文件夹",
+                        LaunchTargetType.Url => "网址",
+                        _ => "文件"
+                    };
+                    _notify?.Invoke($"打开{label}失败：{error}。目标可能已失效。");
+                }
             }
             catch (Exception ex)
             {
