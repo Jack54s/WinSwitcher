@@ -5,16 +5,23 @@
         WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
         ShowInTaskbar="False" WindowStyle="None" AllowsTransparency="True" Background="Transparent">
     <Window.Resources>
+        <!-- 按钮圆角 + 按底色分支的 hover：Tag 存 hover 背景色，蓝底变淡蓝、灰底变亮灰 -->
         <Style TargetType="Button">
             <Setter Property="OverridesDefaultStyle" Value="True"/>
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border Background="{TemplateBinding Background}" CornerRadius="6">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="6">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
                                               RecognizesAccessKey="True"/>
                         </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background"
+                                        Value="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -37,10 +44,10 @@
             <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button x:Name="CancelButton" Content="取消" Width="76" Height="32" Margin="0,0,10,0"
                         Background="#3C3C3C" Foreground="White" BorderThickness="0"
-                        Cursor="Hand" Click="CancelButton_Click"/>
+                        Cursor="Hand" Click="CancelButton_Click" Tag="#4A4A4A"/>
                 <Button x:Name="ConfirmButton" Content="覆盖" Width="76" Height="32"
                         Background="#0E639C" Foreground="White" BorderThickness="0"
-                        Cursor="Hand" Click="ConfirmButton_Click"/>
+                        Cursor="Hand" Click="ConfirmButton_Click" Tag="#1177BB"/>
             </StackPanel>
         </Grid>
     </Border>

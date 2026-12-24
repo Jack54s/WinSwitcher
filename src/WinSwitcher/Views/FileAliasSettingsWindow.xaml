@@ -74,17 +74,23 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <!-- 按钮圆角：只做圆角，hover 效果留待用户逐一调整 -->
+        <!-- 按钮圆角 + 按底色分支的 hover：Tag 存 hover 背景色，蓝底变淡蓝、灰底变亮灰 -->
         <Style TargetType="Button">
             <Setter Property="OverridesDefaultStyle" Value="True"/>
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border Background="{TemplateBinding Background}" CornerRadius="6">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="6">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
                                               RecognizesAccessKey="True"/>
                         </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background"
+                                        Value="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -103,13 +109,26 @@
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#3C4041"/>
-                            </Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="Bd" Property="Background" Value="#0E639C"/>
                                 <Setter Property="Foreground" Value="White"/>
                             </Trigger>
+                            <!-- 未选中 hover 保持灰；选中 hover 变淡蓝，避免灰色盖掉选中蓝 -->
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsChecked" Value="False"/>
+                                    <Condition Property="IsMouseOver" Value="True"/>
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Bd" Property="Background" Value="#3C4041"/>
+                            </MultiTrigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsChecked" Value="True"/>
+                                    <Condition Property="IsMouseOver" Value="True"/>
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Bd" Property="Background" Value="#125A8C"/>
+                                <Setter Property="Foreground" Value="White"/>
+                            </MultiTrigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -136,7 +155,7 @@
                            VerticalAlignment="Center" Margin="14,0,0,0"/>
                 <Button Grid.Column="1" Content="✕" Width="34" Height="30" Margin="0,0,6,0"
                         Background="Transparent" Foreground="#AAA" BorderThickness="0" FontSize="14"
-                        Cursor="Hand" Click="CloseButton_Click"/>
+                        Cursor="Hand" Click="CloseButton_Click" Tag="#3C3C3C"/>
             </Grid>
 
             <Grid Grid.Row="1" Margin="20,14">
@@ -177,9 +196,21 @@
                                             <Trigger Property="IsSelected" Value="True">
                                                 <Setter TargetName="Bd" Property="Background" Value="#094771"/>
                                             </Trigger>
-                                            <Trigger Property="IsMouseOver" Value="True">
+                                            <!-- 未选中项 hover 保持灰；选中项 hover 变淡蓝，避免灰色盖掉选中蓝 -->
+                                            <MultiTrigger>
+                                                <MultiTrigger.Conditions>
+                                                    <Condition Property="IsSelected" Value="False"/>
+                                                    <Condition Property="IsMouseOver" Value="True"/>
+                                                </MultiTrigger.Conditions>
                                                 <Setter TargetName="Bd" Property="Background" Value="#2A2D2E"/>
-                                            </Trigger>
+                                            </MultiTrigger>
+                                            <MultiTrigger>
+                                                <MultiTrigger.Conditions>
+                                                    <Condition Property="IsSelected" Value="True"/>
+                                                    <Condition Property="IsMouseOver" Value="True"/>
+                                                </MultiTrigger.Conditions>
+                                                <Setter TargetName="Bd" Property="Background" Value="#125A8C"/>
+                                            </MultiTrigger>
                                         </ControlTemplate.Triggers>
                                     </ControlTemplate>
                                 </Setter.Value>
@@ -247,7 +278,7 @@
                              TextChanged="DraftTextBox_TextChanged"/>
                     <Button x:Name="BrowseButton" Grid.Column="2" Content="浏览…" Height="34" MinWidth="76" Margin="8,0,0,0"
                             Padding="12,4" Background="#0E639C" Foreground="White" BorderThickness="0"
-                            Cursor="Hand" Click="BrowseButton_Click"/>
+                            Cursor="Hand" Click="BrowseButton_Click" Tag="#1177BB"/>
                 </Grid>
 
                 <!-- 参数行 -->
@@ -275,17 +306,17 @@
                     <StackPanel Grid.Column="0" Orientation="Horizontal">
                         <Button x:Name="AddButton" Content="添加 / 更新" Width="110" Height="34" Margin="0,0,10,0"
                                 Padding="8,6" Background="#0E639C" Foreground="White" BorderThickness="0"
-                                Cursor="Hand" Click="AddButton_Click"/>
+                                Cursor="Hand" Click="AddButton_Click" Tag="#1177BB"/>
                         <Button x:Name="ClearButton" Content="清空" Width="60" Height="34" Margin="0,0,10,0"
                                 Padding="8,6" Background="#3C3C3C" Foreground="White" BorderThickness="0"
-                                Cursor="Hand" Click="ClearButton_Click" ToolTip="清空输入框，准备新增一条"/>
+                                Cursor="Hand" Click="ClearButton_Click" ToolTip="清空输入框，准备新增一条" Tag="#4A4A4A"/>
                         <Button x:Name="DeleteButton" Content="删除" Width="80" Height="34"
                                 Padding="8,6" Background="#3C3C3C" Foreground="White" BorderThickness="0"
-                                Cursor="Hand" Click="DeleteButton_Click"/>
+                                Cursor="Hand" Click="DeleteButton_Click" Tag="#4A4A4A"/>
                     </StackPanel>
                     <Button x:Name="DoneButton" Grid.Column="1" Content="完成" Width="80" Height="34"
                             Padding="8,6" Background="#3C3C3C" Foreground="White" BorderThickness="0"
-                            Cursor="Hand" Click="CloseButton_Click"/>
+                            Cursor="Hand" Click="CloseButton_Click" Tag="#4A4A4A"/>
                 </Grid>
             </Grid>
         </Grid>
