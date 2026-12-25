@@ -222,6 +222,9 @@ public partial class LauncherWindow : Window
             _filtered = _mode switch
             {
                 InputMode.Switch => SearchEngine.Filter(_all, InputBox.Text, _aliases),
+                // & 设置别名 / *N 绑定 Win+数字：沿用 Z 序（≈Alt+Tab 顺序），首项即当前/最近窗口，
+                // 输入「&别名」或「*N␣」直接回车即可绑定当前窗口，无需翻页找窗口
+                InputMode.SetAlias or InputMode.BindHotkeySlot or InputMode.BindHotkeyPick => _all.ToList(),
                 _ => _all.OrderBy(w => w.Title, StringComparer.OrdinalIgnoreCase).ToList()
             };
         }
