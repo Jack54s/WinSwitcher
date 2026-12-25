@@ -23,10 +23,11 @@ public static class WindowActivator
         if (!NativeMethods.IsWindow(hwnd))
             return (false, "窗口句柄无效（目标可能已关闭）");
 
+        // 只对最小化窗口做还原；已最大化或正常可见的窗口不调用 ShowWindow。
+        // 激活由后面的 SwitchToThisWindow / SetForegroundWindow 负责，无需触碰 show-state，
+        // 避免 ShowWindow 对最大化窗口的一次性副作用（首次激活时可能丢失最大化状态）。
         if (NativeMethods.IsIconic(hwnd))
             NativeMethods.ShowWindow(hwnd, NativeMethods.SW_RESTORE);
-        else
-            NativeMethods.ShowWindow(hwnd, NativeMethods.SW_SHOW);
 
         uint targetThread = NativeMethods.GetWindowThreadProcessId(hwnd, out _);
         uint curThread = NativeMethods.GetCurrentThreadId();
